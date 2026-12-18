@@ -536,13 +536,21 @@ async function viewRecipeEdit() {
       ${state.editRecipeId === 'ny' && api ? `<div class="card scan">
         <b>Les oppskrift fra bilde</b>
         <p class="muted small">Ta bilde av oppskriften i kokeboka (opptil 4 sider), så fyller appen ut skjemaet. Sjekk alltid resultatet før du lagrer.</p>
-        <input type="file" id="scan-file" accept="image/*" multiple>
+        <div class="two">
+          <label class="primary file-btn">📷 Ta bilde<input type="file" id="scan-cam" accept="image/*" capture="environment" hidden></label>
+          <label class="file-btn">Fra galleriet<input type="file" id="scan-file" accept="image/*" multiple hidden></label>
+        </div>
         <p class="small" id="scan-status" role="status">${state.draft ? 'Skjemaet er fylt ut fra bildet. Se over og trykk Lagre.' : ''}</p>
       </div>` : ''}
       <label>Navn <input name="name" required value="${esc(r.name)}"></label>
       <div class="photo-edit">
         ${r.photo ? `<img data-photo="${esc(r.photo)}" alt="">` : ''}
-        <label>${r.photo ? 'Bytt bilde av retten' : 'Bilde av retten'} <input type="file" name="photo" accept="image/*"></label>
+        <span>${r.photo ? 'Bytt bilde av retten' : 'Bilde av retten'}</span>
+        <div class="two">
+          <label class="file-btn">📷 Ta bilde<input type="file" name="photo" accept="image/*" capture="environment" hidden></label>
+          <label class="file-btn">Fra galleriet<input type="file" name="photo" accept="image/*" hidden></label>
+        </div>
+        <p class="small" id="photo-status"></p>
         ${api ? '' : '<p class="muted small">Bilder krever innlogging.</p>'}
       </div>
       <div class="two">
@@ -640,7 +648,8 @@ async function onClick(e) {
     await db.put('recipes', { ...r, rating: t.dataset.rating }); render();
   }
   if (act === 'clear-checked') { await db.removeWhere('shopping', (i) => i.checked); render(); }
-  if (act === 'new-recipe') { state.editRecipeId = 'ny'; state.draft = null; render(); }
+  if (act === 'new-recipe') { state.editRecipeId = 'ny'; state.draft = null; state.scanPages = []; render(); }
+  if (act === 'scan-read' && state.scanPages?.length) { const pages = state.scanPages; state.scanPages = []; await scanRecipe(pages); }
   if (act === 'edit-recipe') { state.editRecipeId = t.dataset.id; state.editLevel = state.viewLevel; render(); }
   if (act === 'open-recipe') {
     state.viewRecipeId = t.dataset.id; state.viewLevel = null; state.viewPersons = null;
@@ -691,6 +700,16 @@ async function onChange(e) {
     const on = new Set(hh.meals);
     t.checked ? on.add(t.dataset.mealtoggle) : on.delete(t.dataset.mealtoggle);
     await db.put('settings', { ...hh, meals: MEALS.map((m) => m.id).filter((id) => on.has(id)) });
+  } else if (t.name === 'photo' && t.files.length) {
+    // Bare ett bilde gjelder: tøm det andre feltet, og vis hva som er valgt.
+    document.querySelectorAll('input[name=photo]').forEach((x) => { if (x !== t) x.value = ''; });
+    $('#photo-status').textContent = '✓ Bilde valgt. Lagres når du trykker Lagre.';
+  } else if (t.id === 'scan-cam' && t.files.length) {
+    // Kamera gir ett bilde om gangen; tidligere tatte sider legges til (opptil 4).
+    state.scanPages = [...(state.scanPages || []), t.files[0]].slice(0, 4);
+    const n = state.scanPages.length;
+    $('#scan-status').innerHTML = `${n} ${n === 1 ? 'side' : 'sider'} tatt. Ta en side til, eller
+      <button type="button" class="primary" data-act="scan-read">Les oppskriften</button>`;
   } else if (t.id === 'scan-file' && t.files.length) {
     await scanRecipe([...t.files].slice(0, 4));
   } else if ((t.id === 'fridge-file' || t.id === 'fridge-file2') && t.files.length) {
@@ -781,7 +800,7 @@ async function onSubmit(e) {
       r.servings = +fd.get('servings') || 4;
       r.ingredients = ingredients;
     }
-    const file = fd.get('photo');
+    const file = fd.getAll('photo').filter((f) => f?.size).pop();
     if (file && file.size) {
       if (!api) { err.textContent = 'Logg inn for å lagre bilder.'; return; }
       err.textContent = 'Laster opp bilde …';

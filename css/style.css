@@ -166,3 +166,5 @@ label.file-btn.primary { background: var(--green); color: #fff; border-color: va
 .fridge-sug li[data-act] { cursor: pointer; }
 .fridge-sug li[data-act] b { color: var(--green); }
 .fridge-note { font-size: .85rem; color: #1d6fa5; margin: 2px 0 0 30px; }
+#scan-status button { min-height: 36px; margin-left: 6px; }
+.photo-edit > span { display: block; margin-top: 8px; }

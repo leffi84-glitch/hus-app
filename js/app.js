@@ -1,0 +1,430 @@
+import { CATEGORIES, DEFAULT_HOUSEHOLD, SEED_RECIPES } from './data.js';
+import { LocalAdapter, newId } from './store.js';
+import { CloudApi, SyncAdapter } from './cloud.js';
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import {
+  DAYS, isoWeek, weekKey, shiftWeek, mondayOf, childHere, portionsFor,
+  buildFromWeek, sortByCategory, formatAmount,
+} from './logic.js';
+
+const COLS = ['recipes', 'weeks', 'shopping', 'settings'];
+const HH_KEY = 'husapp:_household';
+let db = null;   // LocalAdapter eller SyncAdapter
+let api = null;  // CloudApi når Supabase er satt opp
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const catName = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.name]));
+
+const state = {
+  tab: location.hash.slice(1) || 'meny',
+  wk: isoWeek(new Date()),
+  editRecipeId: null,
+  recipeFilter: '',
+};
+
+// ---------- oppstart ----------
+async function init() {
+  document.addEventListener('click', onClick);
+  document.addEventListener('change', onChange);
+  document.addEventListener('submit', onSubmit);
+  window.addEventListener('hashchange', () => { state.tab = location.hash.slice(1) || 'meny'; render(); });
+  window.addEventListener('online', renderStatus);
+  window.addEventListener('offline', renderStatus);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+  if (!SUPABASE_URL) { db = new LocalAdapter(); await seedIfEmpty(); return render(); }
+  api = new CloudApi(SUPABASE_URL, SUPABASE_KEY);
+  if (!api.user) return showAuth();
+  const hh = cachedHousehold();
+  if (!hh) return showHouseholdSetup();
+  await startCloud(hh);
+}
+
+async function seedIfEmpty() {
+  if (!(await db.get('settings', 'household'))) {
+    await db.put('settings', { id: 'household', ...DEFAULT_HOUSEHOLD });
+    await db.putMany('recipes', SEED_RECIPES);
+  }
+}
+
+function cachedHousehold() { try { return JSON.parse(localStorage.getItem(HH_KEY)); } catch { return null; } }
+
+// mode: 'create' = ny husstand (send det som ligger lokalt), 'join' = bli med (hent fra serveren)
+async function startCloud(hh, mode) {
+  localStorage.setItem(HH_KEY, JSON.stringify(hh));
+  db = new SyncAdapter(api, hh.id);
+  if (mode === 'join') { db.resetLocal(COLS); await db.sync(); }
+  await seedIfEmpty();
+  if (mode === 'create') db.enqueueAll(COLS);
+  db.subscribe((col) => {
+    if (col === '_remote' && !state.editRecipeId && !document.activeElement?.matches('input,textarea')) render();
+    else if (col === '_remote' || col === '_status') renderStatus();
+  });
+  if (!startCloud.bound) {
+    startCloud.bound = true;
+    setInterval(() => document.visibilityState === 'visible' && db.sync(), 20000);
+    window.addEventListener('online', () => db.sync());
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && db.sync());
+  }
+  document.body.classList.remove('auth');
+  db.sync();
+  render();
+}
+
+// ---------- innlogging ----------
+function showAuth(msg = '') {
+  document.body.classList.add('auth');
+  $('#main').innerHTML = `
+    <form id="login-form" class="card auth-card">
+      <h2>Logg inn</h2>
+      <p class="muted small">Begge voksne lager hver sin konto og blir med i samme husstand.</p>
+      <label>E-post <input name="email" type="email" autocomplete="email" required></label>
+      <label>Passord <input name="password" type="password" autocomplete="current-password" minlength="6" required></label>
+      <p class="error" role="alert">${esc(msg)}</p>
+      <button class="primary wide">Logg inn</button>
+      <button type="button" class="wide" data-act="signup">Lag ny konto</button>
+    </form>`;
+}
+
+async function showHouseholdSetup(msg = '') {
+  document.body.classList.add('auth');
+  $('#main').innerHTML = '<p class="hint">Henter husstand …</p>';
+  try {
+    const list = await api.myHouseholds();
+    if (list?.length) return startCloud(list[0]);
+  } catch (e) { msg = e.message; }
+  $('#main').innerHTML = `
+    <section class="card auth-card">
+      <h2>Husstand</h2>
+      <p class="muted small">Den første av dere oppretter husstanden. Den andre blir med ved å skrive inn koden som vises under Innstillinger.</p>
+      <form id="join-form">
+        <label>Har du fått en kode? <input name="code" maxlength="6" autocapitalize="characters" placeholder="F.eks. A1B2C3" required></label>
+        <button class="primary wide">Bli med</button>
+      </form>
+      <hr>
+      <form id="create-form">
+        <label>Eller opprett ny husstand <input name="name" value="Hjemme"></label>
+        <button class="wide">Opprett husstand</button>
+      </form>
+      <p class="error" role="alert">${esc(msg)}</p>
+      <button type="button" class="link" data-act="logout">Logg ut</button>
+    </section>`;
+}
+
+async function household() { return db.get('settings', 'household'); }
+async function recipesById() { return Object.fromEntries((await db.list('recipes')).map((r) => [r.id, r])); }
+
+// ---------- visning ----------
+async function render() {
+  if (!db) return;
+  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === state.tab));
+  const view = { meny: viewMenu, liste: viewList, oppskrifter: viewRecipes, innstillinger: viewSettings }[state.tab] || viewMenu;
+  $('#main').innerHTML = await view();
+  renderStatus();
+}
+
+function renderStatus() {
+  const pending = db?.pending || 0;
+  let txt = '';
+  if (!navigator.onLine) txt = 'Frakoblet – endringer lagres på telefonen' + (pending ? ` (${pending} venter)` : '');
+  else if (db?.lastError) txt = 'Synk feilet: ' + db.lastError;
+  $('#status').textContent = txt;
+}
+
+async function viewMenu() {
+  const hh = await household();
+  const key = weekKey(state.wk);
+  const week = (await db.get('weeks', key)) || { id: key, days: {} };
+  const recipes = await recipesById();
+  const kid = childHere(week, hh, state.wk);
+  const portions = portionsFor(hh, kid);
+  const monday = mondayOf(state.wk);
+  const opts = Object.values(recipes).sort((a, b) => a.name.localeCompare(b.name, 'nb'));
+
+  const days = DAYS.map((d, i) => {
+    const date = new Date(monday); date.setDate(monday.getDate() + i);
+    const slot = week.days[d.id] || {};
+    return `<li class="day">
+      <div class="day-head"><b>${d.name}</b> <span class="muted">${date.getDate()}.${date.getMonth() + 1}.</span></div>
+      <select data-day="${d.id}" aria-label="Middag ${d.name}">
+        <option value="">– ingen middag valgt –</option>
+        ${opts.map((r) => `<option value="${r.id}" ${slot.recipeId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}
+      </select>
+      ${slot.recipeId ? `<label class="small">Porsjoner <input type="number" min="1" max="20" inputmode="numeric" data-portions="${d.id}" value="${slot.portions ?? ''}" placeholder="${portions}"></label>` : ''}
+    </li>`;
+  }).join('');
+
+  return `
+    <div class="weeknav">
+      <button data-act="week" data-delta="-1" aria-label="Forrige uke">‹</button>
+      <h2>Uke ${state.wk.week}</h2>
+      <button data-act="week" data-delta="1" aria-label="Neste uke">›</button>
+    </div>
+    <label class="toggle card">
+      <input type="checkbox" data-act="child" ${kid ? 'checked' : ''}>
+      <span>Barnet er her denne uka <span class="muted">(${portions} porsjoner)</span></span>
+    </label>
+    ${hh.childWeekParity ? '' : '<p class="hint">Tips: sett hvilke uker barnet er her under Innstillinger, så fylles dette ut automatisk.</p>'}
+    <ul class="days">${days}</ul>
+    <button class="primary wide" data-act="to-list">Legg ukas ingredienser i handlelista</button>`;
+}
+
+async function viewList() {
+  const items = sortByCategory(await db.list('shopping'));
+  const open = items.filter((i) => !i.checked);
+  const done = items.filter((i) => i.checked);
+  const groups = {};
+  for (const i of open) (groups[i.category] ||= []).push(i);
+  const row = (i) => `<li class="item ${i.checked ? 'checked' : ''}">
+      <label><input type="checkbox" data-check="${i.id}" ${i.checked ? 'checked' : ''}>
+      <span class="name">${esc(i.name)}</span>
+      <span class="amt">${esc(formatAmount(i.amount))} ${esc(i.unit || '')}</span></label>
+      ${i.recipes?.length ? `<div class="from muted">${esc(i.recipes.join(', '))}</div>` : ''}
+    </li>`;
+
+  return `
+    <form id="add-item" class="add-row">
+      <input name="name" placeholder="Legg til vare …" autocomplete="off" required>
+      <button class="primary">+</button>
+    </form>
+    ${open.length === 0 ? '<p class="hint">Lista er tom. Legg til varer over, eller fra ukesmenyen.</p>' : ''}
+    ${Object.entries(groups).map(([cat, list]) => `
+      <h3 class="cat">${esc(catName[cat] || 'Annet')}</h3><ul class="items">${list.map(row).join('')}</ul>`).join('')}
+    ${done.length ? `<details class="done"><summary>I handlekurven (${done.length})</summary>
+      <ul class="items">${done.map(row).join('')}</ul>
+      <button class="wide" data-act="clear-checked">Fjern varene i handlekurven</button></details>` : ''}`;
+}
+
+async function viewRecipes() {
+  if (state.editRecipeId) return viewRecipeEdit();
+  const f = state.recipeFilter.toLowerCase();
+  const list = (await db.list('recipes'))
+    .filter((r) => !f || r.name.toLowerCase().includes(f) || (r.tags || []).some((t) => t.includes(f)))
+    .sort((a, b) => a.name.localeCompare(b.name, 'nb'));
+  return `
+    <div class="add-row">
+      <input type="search" data-act="filter" placeholder="Søk i oppskrifter" value="${esc(state.recipeFilter)}">
+      <button class="primary" data-act="new-recipe">Ny</button>
+    </div>
+    <ul class="recipes">${list.map((r) => `
+      <li class="card recipe" data-act="edit-recipe" data-id="${r.id}">
+        <b>${esc(r.name)}</b>
+        <div class="muted small">${r.minutes ? r.minutes + ' min · ' : ''}${r.servings} porsjoner · ${r.ingredients.length} ingredienser</div>
+        ${(r.tags || []).length ? `<div class="tags">${r.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
+      </li>`).join('')}</ul>`;
+}
+
+function ingredientRow(i = {}) {
+  return `<div class="ing-row">
+    <input name="ingName" placeholder="Ingrediens" value="${esc(i.name)}">
+    <input name="ingAmount" type="number" step="any" inputmode="decimal" placeholder="Mengde" value="${esc(i.amount)}">
+    <input name="ingUnit" placeholder="Enhet" value="${esc(i.unit)}">
+    <select name="ingCat">${CATEGORIES.map((c) => `<option value="${c.id}" ${i.category === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}</select>
+    <button type="button" data-act="del-ing" aria-label="Fjern">✕</button>
+  </div>`;
+}
+
+async function viewRecipeEdit() {
+  const r = state.editRecipeId === 'ny'
+    ? { name: '', servings: 4, minutes: '', tags: [], ingredients: [{}, {}, {}], steps: '' }
+    : await db.get('recipes', state.editRecipeId);
+  return `
+    <form id="recipe-form" class="recipe-form">
+      <button type="button" class="link" data-act="back">‹ Tilbake</button>
+      <label>Navn <input name="name" required value="${esc(r.name)}"></label>
+      <div class="two">
+        <label>Porsjoner <input name="servings" type="number" min="1" required value="${esc(r.servings)}"></label>
+        <label>Minutter <input name="minutes" type="number" min="0" value="${esc(r.minutes)}"></label>
+      </div>
+      <label>Stikkord <input name="tags" placeholder="f.eks. rask, fisk, barnevennlig" value="${esc((r.tags || []).join(', '))}"></label>
+      <fieldset><legend>Ingredienser (for ${esc(r.servings)} porsjoner)</legend>
+        <div id="ings">${r.ingredients.map(ingredientRow).join('')}</div>
+        <button type="button" data-act="add-ing">+ Ingrediens</button>
+      </fieldset>
+      <label>Fremgangsmåte <textarea name="steps" rows="5">${esc(r.steps)}</textarea></label>
+      <button class="primary wide">Lagre</button>
+      ${r.id ? `<button type="button" class="danger wide" data-act="del-recipe" data-id="${r.id}">Slett oppskrift</button>` : ''}
+    </form>`;
+}
+
+async function viewSettings() {
+  const hh = await household();
+  const cur = state.wk.week;
+  return `
+    <section class="card">
+      <h3>Barnets uker</h3>
+      <p class="muted small">Brukes til å regne ut porsjoner automatisk. Du kan alltid overstyre en enkelt uke på menysiden.</p>
+      <label class="radio"><input type="radio" name="parity" value="even" ${hh.childWeekParity === 'even' ? 'checked' : ''}> Partallsuker ${cur % 2 === 0 ? '(denne uka)' : ''}</label>
+      <label class="radio"><input type="radio" name="parity" value="odd" ${hh.childWeekParity === 'odd' ? 'checked' : ''}> Oddetallsuker ${cur % 2 === 1 ? '(denne uka)' : ''}</label>
+      <label class="radio"><input type="radio" name="parity" value="" ${!hh.childWeekParity ? 'checked' : ''}> Ikke fast</label>
+    </section>
+    <section class="card">
+      <h3>Husstanden</h3>
+      <p class="muted small">Porsjonsfaktor 1 = en voksenporsjon.</p>
+      ${hh.members.map((m, i) => `<div class="member">
+        <input data-member="${i}" data-field="name" value="${esc(m.name)}" aria-label="Navn">
+        <label class="small">Porsjon <input type="number" step="0.25" min="0" data-member="${i}" data-field="portion" value="${m.portion}"></label>
+        <span class="muted small">${m.role === 'child' ? 'barn' : 'voksen'}</span>
+      </div>`).join('')}
+    </section>
+    ${api ? cloudSettings() : `<section class="card">
+      <h3>Om appen</h3>
+      <p class="muted small">Versjon 0.2. Dataene ligger bare på denne enheten.</p>
+    </section>`}`;
+}
+
+function cloudSettings() {
+  const hh = cachedHousehold() || {};
+  const meta = (() => { try { return JSON.parse(localStorage.getItem('husapp:_sync')) || {}; } catch { return {}; } })();
+  const last = meta.lastSync ? new Date(meta.lastSync).toLocaleString('nb-NO', { dateStyle: 'short', timeStyle: 'short' }) : 'aldri';
+  return `<section class="card">
+      <h3>Deling</h3>
+      <p class="small">Husstand: <b>${esc(hh.name)}</b></p>
+      <p class="small">Kode for å bli med: <b class="code">${esc(hh.invite_code)}</b></p>
+      <p class="muted small">Innlogget som ${esc(api.user?.email)}. Sist synket ${esc(last)}${db?.pending ? `, ${db.pending} endringer venter` : ''}.</p>
+      <button class="wide" data-act="sync-now">Synk nå</button>
+      <button class="wide" data-act="logout">Logg ut</button>
+    </section>`;
+}
+
+// ---------- hendelser ----------
+async function onClick(e) {
+  const t = e.target.closest('[data-act]');
+  if (!t) return;
+  const act = t.dataset.act;
+  if (act === 'signup') return doAuth(t.closest('form'), true);
+  if (act === 'logout') {
+    api.signOut(); localStorage.removeItem(HH_KEY);
+    db?.resetLocal?.(COLS); db = null; return showAuth();
+  }
+  if (act === 'sync-now') { await db.sync(); render(); }
+  if (act === 'week') { state.wk = shiftWeek(state.wk, +t.dataset.delta); render(); }
+  if (act === 'to-list') await addWeekToList();
+  if (act === 'clear-checked') { await db.removeWhere('shopping', (i) => i.checked); render(); }
+  if (act === 'new-recipe') { state.editRecipeId = 'ny'; render(); }
+  if (act === 'edit-recipe') { state.editRecipeId = t.dataset.id; render(); }
+  if (act === 'back') { state.editRecipeId = null; render(); }
+  if (act === 'add-ing') $('#ings').insertAdjacentHTML('beforeend', ingredientRow());
+  if (act === 'del-ing') t.closest('.ing-row').remove();
+  if (act === 'del-recipe') {
+    // To trykk i stedet for confirm(), som ikke virker overalt.
+    if (!t.dataset.armed) { t.dataset.armed = '1'; t.textContent = 'Trykk igjen for å slette'; return; }
+    await db.remove('recipes', t.dataset.id); state.editRecipeId = null; render();
+  }
+}
+
+async function onChange(e) {
+  const t = e.target;
+  if (t.dataset.day) {
+    const week = await currentWeek();
+    week.days[t.dataset.day] = t.value ? { recipeId: t.value } : undefined;
+    await db.put('weeks', week); render();
+  } else if (t.dataset.portions) {
+    const week = await currentWeek();
+    const slot = week.days[t.dataset.portions];
+    if (slot) slot.portions = t.value ? +t.value : undefined;
+    await db.put('weeks', week);
+  } else if (t.dataset.act === 'child') {
+    const week = await currentWeek();
+    week.childHere = t.checked;
+    await db.put('weeks', week); render();
+  } else if (t.dataset.check) {
+    const item = await db.get('shopping', t.dataset.check);
+    await db.put('shopping', { ...item, checked: t.checked }); render();
+  } else if (t.name === 'parity') {
+    const hh = await household();
+    await db.put('settings', { ...hh, childWeekParity: t.value || null }); render();
+  } else if (t.dataset.member) {
+    const hh = await household();
+    const m = hh.members[+t.dataset.member];
+    m[t.dataset.field] = t.dataset.field === 'portion' ? +t.value : t.value;
+    await db.put('settings', hh);
+  } else if (t.dataset.act === 'filter') {
+    state.recipeFilter = t.value; render();
+  }
+}
+
+async function doAuth(form, signup) {
+  if (!form.reportValidity()) return;
+  const email = form.elements.email.value.trim(), password = form.elements.password.value;
+  const err = $('.error', form);
+  err.textContent = signup ? 'Lager konto …' : 'Logger inn …';
+  try {
+    if (signup) {
+      const r = await api.signUp(email, password);
+      if (!r.loggedIn) { err.textContent = 'Konto laget. Bekreft e-posten via lenken vi sendte, og logg så inn her.'; return; }
+    } else await api.signIn(email, password);
+    await showHouseholdSetup();
+  } catch (e2) { err.textContent = e2.message; }
+}
+
+async function onSubmit(e) {
+  e.preventDefault();
+  const form = e.target;
+  if (form.id === 'login-form') return doAuth(form, false);
+  if (form.id === 'join-form' || form.id === 'create-form') {
+    const err = $('.auth-card .error');
+    try {
+      if (form.id === 'join-form') await startCloud(await api.joinHousehold(form.elements.code.value), 'join');
+      else await startCloud(await api.createHousehold(form.elements.name.value), 'create');
+    } catch (e2) { err.textContent = e2.message; }
+    return;
+  }
+  if (form.id === 'add-item') {
+    const name = form.elements.name.value.trim();
+    if (!name) return;
+    await db.put('shopping', { name, amount: null, unit: '', category: await guessCategory(name), checked: false, weekKey: null });
+    render();
+    setTimeout(() => $('#add-item input')?.focus(), 0);
+  }
+  if (form.id === 'recipe-form') {
+    const fd = new FormData(form);
+    const names = fd.getAll('ingName'), amounts = fd.getAll('ingAmount'), units = fd.getAll('ingUnit'), cats = fd.getAll('ingCat');
+    const ingredients = names.map((n, i) => ({ name: n.trim(), amount: +amounts[i] || 0, unit: units[i].trim(), category: cats[i] }))
+      .filter((i) => i.name);
+    await db.put('recipes', {
+      id: state.editRecipeId === 'ny' ? newId() : state.editRecipeId,
+      name: fd.get('name').trim(), servings: +fd.get('servings') || 4, minutes: +fd.get('minutes') || null,
+      tags: fd.get('tags').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+      ingredients, steps: fd.get('steps'),
+    });
+    state.editRecipeId = null; render();
+  }
+}
+
+async function currentWeek() {
+  const key = weekKey(state.wk);
+  return (await db.get('weeks', key)) || { id: key, days: {} };
+}
+
+// Legger ukas ingredienser i lista. Kjøres den på nytt, byttes ukas linjer ut,
+// men det du allerede har krysset av beholdes, og egne varer røres ikke.
+async function addWeekToList() {
+  const hh = await household();
+  const week = await currentWeek();
+  const key = week.id;
+  const portions = portionsFor(hh, childHere(week, hh, state.wk));
+  const lines = buildFromWeek(week, await recipesById(), portions);
+  if (!lines.length) { toast('Velg minst én middag først.'); return; }
+  const old = (await db.list('shopping')).filter((i) => i.weekKey === key);
+  const wasChecked = new Set(old.filter((i) => i.checked).map((i) => `${i.name.toLowerCase()}|${i.unit}`));
+  await db.removeWhere('shopping', (i) => i.weekKey === key);
+  await db.putMany('shopping', lines.map((l) => ({
+    ...l, weekKey: key, checked: wasChecked.has(`${l.name.toLowerCase()}|${l.unit}`),
+  })));
+  location.hash = 'liste';
+}
+
+function toast(msg) {
+  const el = $('#status');
+  el.textContent = msg;
+  setTimeout(renderStatus, 3000);
+}
+
+async function guessCategory(name) {
+  const n = name.toLowerCase();
+  for (const r of await db.list('recipes')) for (const i of r.ingredients) if (i.name.toLowerCase() === n) return i.category;
+  return 'annet';
+}
+
+init();

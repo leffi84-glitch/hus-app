@@ -1,0 +1,15 @@
+import { isoWeek, childHere, portionsFor, buildFromWeek, shiftWeek, mondayOf } from '../js/logic.js';
+import { DEFAULT_HOUSEHOLD, SEED_RECIPES } from '../js/data.js';
+const assert = (c, m) => { if (!c) { console.error('FEIL:', m); process.exitCode = 1; } else console.log('ok', m); };
+assert(isoWeek(new Date(2026,11,18)).week === 51, 'uke 51');
+assert(isoWeek(new Date(2027,0,1)).week === 53, '1. jan 2027 = uke 53 2026');
+assert(mondayOf({year:2026,week:51}).getDate() === 14, 'mandag uke 51 = 14.12');
+assert(shiftWeek({year:2026,week:53},1).week === 1, 'uke 53 -> 1');
+const hh = {...DEFAULT_HOUSEHOLD, childWeekParity:'odd'};
+assert(childHere(null, hh, {week:51}) === true, 'oddetall');
+assert(childHere({childHere:false}, hh, {week:51}) === false, 'overstyring');
+assert(portionsFor(hh,true) === 3 && portionsFor(hh,false) === 2, 'porsjoner');
+const byId = Object.fromEntries(SEED_RECIPES.map(r=>[r.id,r]));
+const lines = buildFromWeek({days:{man:{recipeId:'r-taco'},tir:{recipeId:'r-pasta'}}}, byId, 2);
+const kd = lines.find(l=>l.name==='Kjøttdeig');
+assert(kd.amount === 400 && kd.recipes.length === 2, 'kjøttdeig slått sammen: '+kd.amount);

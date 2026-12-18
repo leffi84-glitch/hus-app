@@ -1,0 +1,10 @@
+# Hus-appen
+
+Felles app for husstanden (to voksne + barn annenhver uke). Brukeren skriver norsk; skriv UI-tekst og kommentarer på norsk.
+
+- Ren HTML/CSS/JS-moduler, ingen byggesteg. Publiseres med GitHub Pages fra `main`.
+- Data: `js/store.js` (lokal) og `js/cloud.js` (Supabase-synk, offline-kø, siste endring vinner).
+  Nye moduler (kalender, kvitteringer …) legges som nye samlinger i samme `items`-tabell.
+- Supabase-prosjektet gir ikke API-tilgang automatisk: nye tabeller/funksjoner trenger eksplisitte `grant` i `supabase/schema.sql`.
+- Når filer endres: bump `CACHE` i `sw.js`, ellers får telefonene gammel versjon fra cache.
+- Tester: `node tests/logic.test.mjs` og `node tests/sync.test.mjs`.

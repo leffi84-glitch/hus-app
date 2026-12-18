@@ -1,1 +1,38 @@
-# hus-app
+# Hus-appen – ukesmeny og handleliste (v0.2)
+
+Web-app (PWA) uten byggesteg: rene HTML/CSS/JS-moduler. Åpne `index.html` via en webserver
+(f.eks. `python3 -m http.server` i denne mappa) og legg den på hjemskjermen.
+
+## Struktur
+- `js/data.js` – butikkavdelinger, husstand, startoppskrifter
+- `js/logic.js` – ukenummer, barneuker, porsjoner, handleliste fra meny (ren logikk, testbar)
+- `js/store.js` – datalag. `LocalAdapter` lagrer på enheten. En Supabase/PocketBase-adapter
+  med samme metoder (list/get/put/putMany/remove/removeWhere/subscribe) gir deling mellom telefoner.
+- `js/cloud.js` – innlogging (e-post/passord) og synk mot Supabase. Skriver alltid lokalt først,
+  endringer uten nett ligger i kø og sendes når nettet er tilbake. Siste endring vinner.
+- `js/config.js` – Supabase-URL og publishable key. Tomme = kun lokal modus.
+- `supabase/schema.sql` – tabeller og tilgangsregler. Kjøres i SQL Editor.
+- `tests/` – `node tests/logic.test.mjs` og `node tests/sync.test.mjs`
+- `js/app.js` – skjermene: Meny, Handleliste, Oppskrifter, Innstillinger
+- `sw.js` – offline-cache
+
+## Antagelser (kan endres)
+- Barnet (11 år) regnes som én voksenporsjon. Kan justeres under Innstillinger.
+- Avdelingsrekkefølge følger en typisk norsk butikk (frukt/grønt først, frys til slutt).
+- Stk/pose/boks rundes opp til hele, gram rundes til pene tall.
+- Startoppskriftene er eksempler.
+
+## Klar for senere moduler
+- Hver post har `id` og `updatedAt` (for synk, «siste endring vinner»).
+- Husstanden har roller (`adult`/`child`), slik at barnet kan få begrenset tilgang senere.
+- Navigasjonen er faner, så Kalender, Huset (Home Assistant) og Kvitteringer kan legges til som nye faner.
+
+## Oppsett av Supabase
+1. Lag prosjekt (region Stockholm), kjør `supabase/schema.sql` i SQL Editor.
+2. Authentication → Sign In / Providers → Email: slå av «Confirm email» (enklest), eller sett Site URL til appens adresse.
+3. Fyll inn `js/config.js`.
+4. Når begge voksne har konto: slå av «Allow new users to sign up».
+
+## Ikke med ennå
+- Bytte avdeling på varer man legger til selv
+- Frokost/lunsj, rester, favoritter, import av oppskrift fra nettside

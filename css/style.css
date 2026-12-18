@@ -247,3 +247,7 @@ details.help ol { padding-left: 20px; margin: 6px 0; }
 .h-shed { background: #4a5259; border: 1px solid #353b40; }
 .h-shed.roof { background: radial-gradient(circle at 30% 40%, #e9d36a, #9fbf6a 45%, #e8c9d0 90%); }
 .h-label.quiet { background: rgba(255, 255, 255, .7); color: var(--muted); }
+.h-floor.warm { background-image: repeating-linear-gradient(45deg, rgba(232, 69, 44, .35) 0 3px, transparent 3px 9px); }
+.h-floor.lit.warm { background-image: repeating-linear-gradient(45deg, rgba(232, 69, 44, .35) 0 3px, transparent 3px 9px), radial-gradient(circle, #fff7cc 0%, #ffd95e 85%); }
+.h-deck.lit { box-shadow: 0 0 16px #ffd95e; filter: brightness(1.15); }
+.h-deck.sel { outline: 3px solid var(--green); }

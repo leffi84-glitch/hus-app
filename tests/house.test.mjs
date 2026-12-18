@@ -1,4 +1,4 @@
-import { indexStatus, roomInfo, carInfo, placeSummary, lastUpdated, fmtTemp } from '../js/house.js';
+import { indexStatus, roomInfo, carInfo, placeSummary, lastUpdated, fmtTemp, outerEdges } from '../js/house.js';
 import { PLACES } from '../js/house-data.js';
 import { testStatus } from '../js/house-status.js';
 const assert = (c, m) => { if (!c) { console.error('FEIL:', m); process.exitCode = 1; } else console.log('ok', m); };
@@ -24,3 +24,6 @@ const s = placeSummary(hjem, testStatus().filter((r) => r.sted === 'hjem'), 'adu
 assert(s.lightsOn === 5 && s.heating === 3 && s.car.state === 'lader' && s.locks === 1, 'sammendrag for huset med testdata');
 assert(lastUpdated([{ oppdatert: '2026-01-01T10:00:00Z' }, { oppdatert: '2026-01-02T10:00:00Z' }]) === '2026-01-02T10:00:00Z', 'siste oppdatering');
 assert(fmtTemp(21.44) === '21,4°', 'norsk desimalkomma');
+const L = outerEdges([{ x: 0, y: 0, w: 4, d: 10 }, { x: 4, y: 0, w: 3, d: 3 }]);
+assert(L.length === 7 && Math.abs(L.reduce((s, e) => s + e.len, 0) - 34) < 1e-9, 'L-formet rom får yttervegger uten vegg i midten');
+assert(outerEdges([{ x: 0, y: 0, w: 2, d: 2 }]).length === 4, 'vanlig rom får 4 vegger');

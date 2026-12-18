@@ -1,7 +1,7 @@
 // 3D-modell av huset på forsiden. Bygd med CSS 3D (ingen biblioteker), så den er lett på mobil
 // og virker uten nett. Dra sidelengs for å snu modellen (med mus også opp/ned for å vippe).
 import { PLACES } from './house-data.js';
-import { indexStatus, roomInfo, carInfo, placeSummary, lastUpdated, fmtTemp, visibleDevices } from './house.js';
+import { indexStatus, roomInfo, carInfo, placeSummary, lastUpdated, fmtTemp, visibleDevices, roomRects, outerEdges } from './house.js';
 import { getStatus } from './house-status.js';
 
 const WALL = 1.1;   // veggehøyde i meter (lave vegger, som et dukkehus)
@@ -14,6 +14,9 @@ export function setupHouse(ctx) {
   let drag = null;
 
   const role = () => ctx.me()?.role || 'adult';
+  let childName = '';
+  // Barnerommet får barnets navn fra husstanden (navnet står ikke i koden).
+  const roomName = (r) => (r.child && childName ? `${childName}s rom` : r.name);
   const place = () => PLACES.find((p) => p.id === view.place) || PLACES[0];
 
   // fi = etasje: modellen tilpasses rommene i etasjen (+ elbilen på bakkeplan). Uten fi: alt, også hagen.
@@ -22,7 +25,7 @@ export function setupHouse(ctx) {
     const add = (x, y, w, d) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + d); };
     p.floors.forEach((f, i) => {
       if (fi !== undefined && i !== fi) return;
-      for (const r of f.rooms) add(r.x, r.y, r.w, r.d);
+      for (const r of f.rooms) for (const q of roomRects(r)) add(q.x, q.y, q.w, q.d);
       if (fi === undefined) for (const o of f.outside || []) add(o.x, o.y, o.w, o.d);
     });
     if (p.car && !fi) add(p.car.x, p.car.y, CAR.w + 1, CAR.d);
@@ -58,19 +61,30 @@ export function setupHouse(ctx) {
     }
 
     for (const r of p.floors[fi].rooms) {
-      if (r.outdoor) {
-        out.push(box('h-deck', r.x, r.y, r.w, r.d));
-        if (r.name) out.push(label(r.x + r.w / 2, r.y + r.d / 2, 0.5, `<span>${esc(r.name)}</span>`, 'quiet'));
-        continue;
-      }
       const info = roomInfo(r, find, role());
       const sel = view.sel === r.id ? ' sel' : '';
       const data = `data-room="${esc(r.id)}"`;
-      const x = r.x + INSET, y = r.y + INSET, w = r.w - 2 * INSET, d = r.d - 2 * INSET;
-      out.push(box(`h-floor${info.lightsOn ? ' lit' : ''}${sel}`, x, y, w, d, data));
-      out.push(wallX('h-wall', x, y, w, WALL, 0, data), wallX('h-wall', x, y + d, w, WALL, 0, data));
-      out.push(wallY('h-wall', x, y, d, WALL, 0, data), wallY('h-wall', x + w, y, d, WALL, 0, data));
+      const rects = roomRects(r);
+      const icons = [
+        info.heating ? '🔥' : '',
+        ...info.locks.map((l) => (l.locked === false ? '🔓' : l.locked ? '🔒' : '')),
+      ].join('');
+      const temp = info.temp !== null ? `<b>${fmtTemp(info.temp)}</b>` : '';
+      const text = `<span>${esc(roomName(r))}</span>${temp}${icons ? `<i>${icons}</i>` : ''}`;
+      if (r.outdoor) {
+        for (const q of rects) out.push(box(`h-deck${info.lightsOn ? ' lit' : ''}${sel}`, q.x, q.y, q.w, q.d, data));
+        if (r.name) out.push(label(r.x + r.w / 2, r.y + r.d / 2, 0.5, text, info.lightsOn || sel ? '' : 'quiet'));
+        continue;
+      }
+      // Gulvvarme vises som røde striper i gulvet når den varmer.
+      const warm = visibleDevices(r, role()).some((dv) => dv.type === 'gulvvarme' && find(dv, r.id)?.tilstand === 'heating');
+      for (const q of rects) out.push(box(`h-floor${info.lightsOn ? ' lit' : ''}${warm ? ' warm' : ''}${sel}`, q.x + 0.02, q.y + 0.02, q.w - 0.04, q.d - 0.04, data));
+      // Vegger bare langs ytterkanten av rommet (åpen løsning = ingen vegg mellom delene).
+      for (const e of outerEdges(rects, INSET)) {
+        out.push(e.dir === 'x' ? wallX('h-wall', e.x, e.y, e.len, WALL, 0, data) : wallY('h-wall', e.x, e.y, e.len, WALL, 0, data));
+      }
       // Ovner står langs nederste vegg i rommet, glødende røde når de varmer.
+      const x = r.x + INSET, y = r.y + INSET, w = r.w - 2 * INSET, d = r.d - 2 * INSET;
       const heaters = visibleDevices(r, role()).filter((dv) => dv.type === 'ovn');
       heaters.forEach((dv, i) => {
         const on = find(dv, r.id)?.tilstand === 'heating';
@@ -78,13 +92,8 @@ export function setupHouse(ctx) {
         const hx = x + 0.3 + i * (len + 0.3);
         out.push(wallX(`h-heater${on ? ' on' : ''}`, hx, y + d - 0.12, len, 0.45, 0.15, data));
       });
-      const icons = [
-        info.heating ? '🔥' : '',
-        ...info.locks.map((l) => (l.locked === false ? '🔓' : l.locked ? '🔒' : '')),
-      ].join('');
-      const temp = info.temp !== null ? `<b>${fmtTemp(info.temp)}</b>` : '';
       // Merkelapp bare der det er noe å vise (temperatur, varme, lås) eller rommet er valgt, så det ikke blir rotete.
-      if (temp || icons || sel) out.push(label(r.x + r.w / 2, r.y + r.d / 2, WALL + 1.2, `<span>${esc(r.name)}</span>${temp}${icons ? `<i>${icons}</i>` : ''}`));
+      if (temp || icons || sel) out.push(label(r.x + r.w / 2, r.y + r.d / 2, WALL + 1.2, text));
     }
 
     if (p.car && fi === 0) {
@@ -105,7 +114,7 @@ export function setupHouse(ctx) {
     const s = placeSummary(p, rows, role());
     const parts = [];
     parts.push(s.lightsOn ? `💡 Lys på i ${s.lightsOn} rom` : '💡 Alt lys av');
-    parts.push(s.heating ? `🔥 ${s.heating} ${s.heating === 1 ? 'ovn varmer' : 'ovner varmer'}` : '🔥 Ingen ovner varmer');
+    parts.push(s.heating ? `🔥 Varme på i ${s.heating} rom` : '🔥 Ingen varme på');
     if (s.locks) parts.push(s.unlocked ? `🔓 ${s.unlocked} ${s.unlocked === 1 ? 'dør' : 'dører'} ulåst` : '🔒 Låst');
     if (s.car) parts.push({ lader: `🚗 Lader ${String(s.car.kw).replace('.', ',')} kW`, tilkoblet: '🚗 Tilkoblet', frakoblet: '🚗 Ikke tilkoblet', ukjent: '' }[s.car.state]);
     return parts.filter(Boolean).join(' · ');
@@ -117,18 +126,20 @@ export function setupHouse(ctx) {
     const find = indexStatus(rows);
     const lines = visibleDevices(r, role()).map((dv) => {
       const s = find(dv, r.id);
-      if (dv.type === 'lys') return `💡 Lys: ${s?.tilstand === 'on' ? '<b>på</b>' : 'av'}`;
-      if (dv.type === 'ovn') return `🔥 Ovn: ${s?.tilstand === 'heating' ? `<b>varmer</b>${s.verdi ? ` (${s.verdi} W)` : ''}` : s?.tilstand === 'off' ? 'av' : 'står på pause'}`;
+      if (dv.type === 'lys') return `💡 ${esc(dv.name || 'Lys')}: ${s?.tilstand === 'on' ? '<b>på</b>' : 'av'}`;
+      if (dv.type === 'ovn') return `🔥 ${esc(dv.name || 'Ovn')}: ${s?.tilstand === 'heating' ? `<b>varmer</b>${s.verdi ? ` (${s.verdi} W)` : ''}` : s?.tilstand === 'off' ? 'av' : 'står på pause'}`;
+      if (dv.type === 'gulvvarme') return `♨️ ${esc(dv.name || 'Gulvvarme')}: ${s?.tilstand === 'heating' ? '<b>varmer</b>' : s ? 'står på pause' : 'ikke tilkoblet ennå'}`;
       if (dv.type === 'temp') return `🌡️ ${s && s.verdi !== null ? fmtTemp(Number(s.verdi)) : 'ukjent'}`;
       if (dv.type === 'las') return `${s?.tilstand === 'locked' ? '🔒' : '🔓'} ${esc(dv.name || 'Dør')}: ${s?.tilstand === 'locked' ? 'låst' : s ? '<b>ulåst</b>' : 'ukjent'}`;
       return '';
     }).filter(Boolean);
-    return `<b>${esc(r.name)}</b><span class="small">${lines.join(' · ') || 'Ingen enheter'}</span>`;
+    return `<b>${esc(roomName(r))}</b><span class="small">${lines.join(' · ') || 'Ingen enheter'}</span>`;
   }
 
   async function homeCard() {
     const p = place();
     const { rows, test } = await getStatus(p.id);
+    try { childName = (await ctx.household()).members.find((x) => x.role === 'child')?.name || ''; } catch {}
     const width = Math.min(window.innerWidth, 720) - 28 - 24;
     const fi = Math.min(view.floor[p.id] || 0, p.floors.length - 1);
     const b = bounds(p, fi);

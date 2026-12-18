@@ -42,7 +42,7 @@ function me() {
   const hh = cachedHousehold() || {};
   return { userId: api.user.id, role: hh.role || 'adult', name: (api.user.email || '').split('@')[0] };
 }
-const house = setupHouse({ me, esc, render: () => render() });
+const house = setupHouse({ me, esc, household, render: () => render() });
 const calendar = setupCalendar({ db: () => db, api: () => api, me, household, getWeek, esc, render: () => render(), toast: (m) => toast(m) });
 
 // ---------- oppstart ----------

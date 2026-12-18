@@ -99,3 +99,15 @@ body.auth nav { display: none; }
 .member select { width: auto; min-width: 110px; }
 .member { flex-wrap: wrap; }
 .member > input { flex: 1 1 120px; }
+
+.hero { width: calc(100% + 28px); margin: 8px -14px 0; max-height: 280px; object-fit: cover; display: block; }
+.recipe.has-photo { display: grid; grid-template-columns: 72px 1fr; column-gap: 12px; }
+.recipe.has-photo > :not(.thumb) { grid-column: 2; }
+.thumb { grid-row: 1 / span 3; width: 72px; height: 72px; object-fit: cover; border-radius: 8px; background: var(--green-l); }
+.photo-edit img { width: 100%; max-height: 200px; object-fit: cover; border-radius: 12px; }
+.chip-check { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 99px; padding: 6px 12px; background: #fff; }
+.chip-check input { width: 20px; height: 20px; min-height: 0; accent-color: var(--green); }
+.recipe-form label.chip-check { margin: 0; }
+
+.scan { background: var(--green-l); border-color: var(--green-l); }
+.scan input[type=file] { background: #fff; }

@@ -8,3 +8,5 @@ Felles app for husstanden (to voksne + barn annenhver uke). Brukeren skriver nor
 - Supabase-prosjektet gir ikke API-tilgang automatisk: nye tabeller/funksjoner trenger eksplisitte `grant` i `supabase/schema.sql`.
 - Når filer endres: bump `CACHE` i `sw.js`, ellers får telefonene gammel versjon fra cache.
 - Tester: `node tests/logic.test.mjs` og `node tests/sync.test.mjs`.
+- Bilder: privat Storage-bøtte `bilder`, sti `<husstand-id>/...`. Bildelesing via Edge Function `les-oppskrift` (Anthropic-nøkkel som Supabase-secret, aldri i klienten).
+- Kostholdsplanens oppskrifter er kjøpt innhold: aldri legg dem eller fila i repoet.

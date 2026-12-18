@@ -24,6 +24,8 @@ const state = {
   mealFilter: '',
   viewLevel: null,
   tplId: null,
+  draft: null,
+  editLevel: null,
   recipeFilter: '',
 };
 
@@ -32,7 +34,11 @@ async function init() {
   document.addEventListener('click', onClick);
   document.addEventListener('change', onChange);
   document.addEventListener('submit', onSubmit);
-  window.addEventListener('hashchange', () => { state.tab = location.hash.slice(1) || 'meny'; render(); });
+  window.addEventListener('hashchange', () => {
+    const tab = location.hash.slice(1) || 'meny';
+    if (tab !== state.tab) { state.editRecipeId = null; state.viewRecipeId = null; }
+    state.tab = tab; render();
+  });
   window.addEventListener('online', renderStatus);
   window.addEventListener('offline', renderStatus);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -134,6 +140,7 @@ async function render() {
   const view = { meny: viewMenu, liste: viewList, oppskrifter: viewRecipes, innstillinger: viewSettings }[state.tab] || viewMenu;
   $('#main').innerHTML = await view();
   renderStatus();
+  fillPhotos();
 }
 
 function renderStatus() {
@@ -243,7 +250,8 @@ async function viewRecipes() {
       ${[{ id: '', name: 'Alle' }, ...MEALS].map((m) => `<button class="chip ${mf === m.id ? 'on' : ''}" data-act="meal-filter" data-meal="${m.id}">${m.name}</button>`).join('')}
     </div>
     <ul class="recipes">${list.map((r) => `
-      <li class="card recipe" data-act="open-recipe" data-id="${esc(r.id)}">
+      <li class="card recipe ${r.photo ? 'has-photo' : ''}" data-act="open-recipe" data-id="${esc(r.id)}">
+        ${r.photo ? `<img class="thumb" data-photo="${esc(r.photo)}" alt="" loading="lazy">` : ''}
         <b>${esc(r.name)}</b>
         <div class="muted small">${r.minutes ? r.minutes + ' min · ' : ''}${r.mealTypes ? r.mealTypes.map((m) => mealNames[m]).join(', ') : r.servings + ' porsjoner'}</div>
         ${(r.tags || []).length ? `<div class="tags">${r.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
@@ -260,8 +268,9 @@ async function viewRecipe() {
   return `
     <article class="recipe-view">
       <button type="button" class="link" data-act="back">‹ Tilbake</button>
+      ${r.photo ? `<img class="hero" data-photo="${esc(r.photo)}" alt="${esc(r.name)}">` : ''}
       <h2>${esc(r.name)}</h2>
-      <p class="muted small">${r.minutes ? r.minutes + ' min' : ''}</p>
+      <p class="muted small">${r.minutes ? r.minutes + ' min' : ''}${r.source === 'kostholdsplan' ? ' · fra kostholdsplanen' : ''}${r.edited && r.source ? ' (endret)' : ''}</p>
       ${r.intro ? `<p>${esc(r.intro)}</p>` : ''}
       ${r.variants ? `<div class="chips">${LEVELS.map((l) => `<button class="chip ${l === level ? 'on' : ''}" data-act="view-level" data-level="${l}">${levelLabel(l)}</button>`).join('')}</div>` : ''}
       <h3>Ingredienser <span class="muted small">(1 porsjon${r.variants ? ', ' + levelLabel(level) : ''})</span></h3>
@@ -270,40 +279,66 @@ async function viewRecipe() {
       <h3>Slik gjør du</h3>
       <ol class="steps">${steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
       ${(r.tips || []).length ? `<h3>Tips</h3>${r.tips.map((t) => `<p class="small">${esc(t)}</p>`).join('')}` : ''}
-      ${r.variants ? '' : `<button class="wide" data-act="edit-recipe" data-id="${esc(r.id)}">Rediger</button>`}
+      <button class="wide" data-act="edit-recipe" data-id="${esc(r.id)}">Endre oppskrift</button>
     </article>`;
 }
 
 function ingredientRow(i = {}) {
+  // Ekstra felt (matvare-id, gram per enhet, merknad) følger med usynlig, så de ikke går tapt.
+  const { name, amount, unit, category, ...rest } = i;
+  const meta = Object.keys(rest).length ? JSON.stringify({ ...rest, origName: name }) : '';
   return `<div class="ing-row">
-    <input name="ingName" placeholder="Ingrediens" value="${esc(i.name)}">
-    <input name="ingAmount" type="number" step="any" inputmode="decimal" placeholder="Mengde" value="${esc(i.amount)}">
-    <input name="ingUnit" placeholder="Enhet" value="${esc(i.unit)}">
-    <select name="ingCat">${CATEGORIES.map((c) => `<option value="${c.id}" ${i.category === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}</select>
+    <input name="ingName" placeholder="Ingrediens" value="${esc(name)}">
+    <input name="ingAmount" type="number" step="any" inputmode="decimal" placeholder="Mengde" value="${esc(amount == null ? '' : Math.round(amount * 100) / 100)}">
+    <input name="ingUnit" placeholder="Enhet" value="${esc(unit)}">
+    <select name="ingCat">${CATEGORIES.map((c) => `<option value="${c.id}" ${(category || 'annet') === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}</select>
+    <input type="hidden" name="ingMeta" value="${esc(meta)}">
     <button type="button" data-act="del-ing" aria-label="Fjern">✕</button>
   </div>`;
 }
 
 async function viewRecipeEdit() {
+  const hh = await household();
   const r = state.editRecipeId === 'ny'
-    ? { name: '', servings: 4, minutes: '', tags: [], ingredients: [{}, {}, {}], steps: '' }
+    ? (state.draft || { name: '', servings: 4, minutes: '', tags: [], mealTypes: ['DINNER'], ingredients: [{}, {}, {}], steps: '' })
     : await db.get('recipes', state.editRecipeId);
+  const level = state.editLevel || mainLevel(hh);
+  const ings = r.variants ? (r.variants[level]?.ings || []) : r.ingredients;
+  const meals = r.mealTypes || ['DINNER'];
   return `
     <form id="recipe-form" class="recipe-form">
       <button type="button" class="link" data-act="back">‹ Tilbake</button>
+      ${state.editRecipeId === 'ny' && api ? `<div class="card scan">
+        <b>Les oppskrift fra bilde</b>
+        <p class="muted small">Ta bilde av oppskriften i kokeboka (opptil 4 sider), så fyller appen ut skjemaet. Sjekk alltid resultatet før du lagrer.</p>
+        <input type="file" id="scan-file" accept="image/*" multiple>
+        <p class="small" id="scan-status" role="status">${state.draft ? 'Skjemaet er fylt ut fra bildet. Se over og trykk Lagre.' : ''}</p>
+      </div>` : ''}
       <label>Navn <input name="name" required value="${esc(r.name)}"></label>
+      <div class="photo-edit">
+        ${r.photo ? `<img data-photo="${esc(r.photo)}" alt="">` : ''}
+        <label>${r.photo ? 'Bytt bilde av retten' : 'Bilde av retten'} <input type="file" name="photo" accept="image/*"></label>
+        ${api ? '' : '<p class="muted small">Bilder krever innlogging.</p>'}
+      </div>
       <div class="two">
-        <label>Porsjoner <input name="servings" type="number" min="1" required value="${esc(r.servings)}"></label>
+        ${r.variants ? '' : `<label>Porsjoner <input name="servings" type="number" min="1" required value="${esc(r.servings)}"></label>`}
         <label>Minutter <input name="minutes" type="number" min="0" value="${esc(r.minutes)}"></label>
       </div>
+      <fieldset><legend>Passer til</legend>
+        <div class="chips">${MEALS.map((m) => `<label class="chip-check"><input type="checkbox" name="meal" value="${m.id}" ${meals.includes(m.id) ? 'checked' : ''}> ${m.name}</label>`).join('')}</div>
+      </fieldset>
       <label>Stikkord <input name="tags" placeholder="f.eks. rask, fisk, barnevennlig" value="${esc((r.tags || []).join(', '))}"></label>
-      <fieldset><legend>Ingredienser (for ${esc(r.servings)} porsjoner)</legend>
-        <div id="ings">${r.ingredients.map(ingredientRow).join('')}</div>
+      <fieldset><legend>Ingredienser ${r.variants ? `for 1 porsjon` : `(for ${esc(r.servings)} porsjoner)`}</legend>
+        ${r.variants ? `<div class="chips">${LEVELS.filter((l) => r.variants[l]).map((l) => `<button type="button" class="chip ${l === level ? 'on' : ''}" data-act="edit-level" data-level="${l}">${levelLabel(l)}</button>`).join('')}</div>
+          <p class="muted small">Hvert kalorinivå har egne mengder. Lagre før du bytter nivå.</p>` : ''}
+        <div id="ings">${ings.map(ingredientRow).join('')}</div>
         <button type="button" data-act="add-ing">+ Ingrediens</button>
       </fieldset>
-      <label>Fremgangsmåte <textarea name="steps" rows="5">${esc(r.steps)}</textarea></label>
+      <label>Kort om retten <textarea name="intro" rows="2">${esc(r.intro || '')}</textarea></label>
+      <label>Fremgangsmåte <span class="muted small">(ett steg per linje)</span><textarea name="steps" rows="6">${esc(r.steps)}</textarea></label>
+      <p class="error" role="alert"></p>
       <button class="primary wide">Lagre</button>
-      ${r.id ? `<button type="button" class="danger wide" data-act="del-recipe" data-id="${r.id}">Slett oppskrift</button>` : ''}
+      ${r.id ? `<button type="button" class="danger wide" data-act="del-recipe" data-id="${esc(r.id)}">Slett oppskrift</button>` : ''}
     </form>`;
 }
 
@@ -373,9 +408,10 @@ async function onClick(e) {
   if (act === 'week') { state.wk = shiftWeek(state.wk, +t.dataset.delta); render(); }
   if (act === 'to-list') await addWeekToList();
   if (act === 'clear-checked') { await db.removeWhere('shopping', (i) => i.checked); render(); }
-  if (act === 'new-recipe') { state.editRecipeId = 'ny'; render(); }
-  if (act === 'edit-recipe') { state.editRecipeId = t.dataset.id; render(); }
+  if (act === 'new-recipe') { state.editRecipeId = 'ny'; state.draft = null; render(); }
+  if (act === 'edit-recipe') { state.editRecipeId = t.dataset.id; state.editLevel = state.viewLevel; render(); }
   if (act === 'open-recipe') { state.viewRecipeId = t.dataset.id; state.viewLevel = null; render(); scrollTo(0, 0); }
+  if (act === 'edit-level') { state.editLevel = t.dataset.level; render(); }
   if (act === 'view-level') { state.viewLevel = t.dataset.level; render(); }
   if (act === 'meal-filter') { state.mealFilter = t.dataset.meal; render(); }
   if (act === 'fill-template') await fillFromTemplate(t);
@@ -389,7 +425,7 @@ async function onClick(e) {
   if (act === 'del-recipe') {
     // To trykk i stedet for confirm(), som ikke virker overalt.
     if (!t.dataset.armed) { t.dataset.armed = '1'; t.textContent = 'Trykk igjen for å slette'; return; }
-    await db.remove('recipes', t.dataset.id); state.editRecipeId = null; render();
+    await db.remove('recipes', t.dataset.id); state.editRecipeId = null; state.viewRecipeId = null; render();
   }
 }
 
@@ -412,6 +448,8 @@ async function onChange(e) {
     const on = new Set(hh.meals);
     t.checked ? on.add(t.dataset.mealtoggle) : on.delete(t.dataset.mealtoggle);
     await db.put('settings', { ...hh, meals: MEALS.map((m) => m.id).filter((id) => on.has(id)) });
+  } else if (t.id === 'scan-file' && t.files.length) {
+    await scanRecipe([...t.files].slice(0, 4));
   } else if (t.id === 'tpl') {
     state.tplId = t.value;
   } else if (t.id === 'kp-file' && t.files[0]) {
@@ -471,16 +509,44 @@ async function onSubmit(e) {
   }
   if (form.id === 'recipe-form') {
     const fd = new FormData(form);
-    const names = fd.getAll('ingName'), amounts = fd.getAll('ingAmount'), units = fd.getAll('ingUnit'), cats = fd.getAll('ingCat');
-    const ingredients = names.map((n, i) => ({ name: n.trim(), amount: +amounts[i] || 0, unit: units[i].trim(), category: cats[i] }))
-      .filter((i) => i.name);
-    await db.put('recipes', {
-      id: state.editRecipeId === 'ny' ? newId() : state.editRecipeId,
-      name: fd.get('name').trim(), servings: +fd.get('servings') || 4, minutes: +fd.get('minutes') || null,
-      tags: fd.get('tags').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
-      ingredients, steps: fd.get('steps'),
-    });
-    state.editRecipeId = null; render();
+    const err = $('.error', form);
+    const names = fd.getAll('ingName'), amounts = fd.getAll('ingAmount'), units = fd.getAll('ingUnit'),
+      cats = fd.getAll('ingCat'), metas = fd.getAll('ingMeta');
+    const ingredients = names.map((n, i) => {
+      const { origName, ...meta } = metas[i] ? JSON.parse(metas[i]) : {};
+      const name = n.trim();
+      // Nytt navn = ny vare; da gjelder ikke den gamle matvarekoblingen lenger.
+      if (origName !== undefined && origName !== name) { delete meta.foodId; delete meta.foodName; delete meta.g; }
+      return { ...meta, name, amount: +amounts[i] || 0, unit: units[i].trim(), category: cats[i] };
+    }).filter((i) => i.name);
+    const isNew = state.editRecipeId === 'ny';
+    const old = isNew ? {} : await db.get('recipes', state.editRecipeId);
+    const r = {
+      ...old,
+      id: isNew ? newId() : old.id,
+      name: fd.get('name').trim(), minutes: +fd.get('minutes') || null,
+      mealTypes: fd.getAll('meal'), intro: fd.get('intro').trim(),
+      tags: fd.get('tags').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean),
+      steps: fd.get('steps'), edited: true,
+    };
+    if (r.variants) {
+      const level = state.editLevel || mainLevel(await household());
+      r.variants = { ...r.variants, [level]: { ...r.variants[level], ings: ingredients } };
+    } else {
+      r.servings = +fd.get('servings') || 4;
+      r.ingredients = ingredients;
+    }
+    const file = fd.get('photo');
+    if (file && file.size) {
+      if (!api) { err.textContent = 'Logg inn for å lagre bilder.'; return; }
+      err.textContent = 'Laster opp bilde …';
+      try {
+        const hhId = cachedHousehold().id;
+        r.photo = await api.uploadImage(`${hhId}/oppskrifter/${r.id}-${Date.now()}.jpg`, await shrinkImage(file));
+      } catch (e2) { err.textContent = 'Bildet ble ikke lagret: ' + e2.message; return; }
+    }
+    await db.put('recipes', r);
+    state.editRecipeId = null; state.draft = null; state.viewRecipeId = r.id; render();
   }
 }
 
@@ -529,13 +595,62 @@ async function importPlan(file) {
   out.textContent = 'Leser fila …';
   try {
     const { recipes, templates } = convert(extractData(await file.text()));
-    await db.putMany('recipes', recipes);
+    // Oppskrifter dere har endret selv beholdes som de er.
+    const edited = new Set((await db.list('recipes')).filter((r) => r.edited).map((r) => r.id));
+    const fresh = recipes.filter((r) => !edited.has(r.id));
+    await db.putMany('recipes', fresh);
     await db.putMany('templates', templates);
     // Eksempeloppskriftene fra første versjon trengs ikke lenger.
     await db.removeWhere('recipes', (r) => r.id.startsWith('r-'));
-    out.textContent = `Ferdig: ${recipes.length} oppskrifter og ${templates.length} ukeplaner er lagt inn.`;
+    out.textContent = `Ferdig: ${fresh.length} oppskrifter og ${templates.length} ukeplaner er lagt inn`
+      + (edited.size ? ` (${recipes.length - fresh.length} som dere har endret ble beholdt).` : '.');
   } catch (e) {
     out.textContent = 'Klarte ikke å lese fila: ' + e.message;
+  }
+}
+
+// ---------- bilder ----------
+const photoCache = new Map();
+async function fillPhotos() {
+  if (!api) return;
+  for (const img of document.querySelectorAll('img[data-photo]')) {
+    const path = img.dataset.photo;
+    try {
+      if (!photoCache.has(path)) photoCache.set(path, URL.createObjectURL(await api.downloadImage(path)));
+      img.src = photoCache.get(path);
+    } catch { img.remove(); }
+  }
+}
+
+// Gjør bildet mindre før opplasting (maks 1280 px, JPEG), så det går raskt på mobil.
+async function shrinkImage(file, max = 1280) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((res) => c.toBlob(res, 'image/jpeg', 0.82));
+}
+
+async function scanRecipe(files) {
+  const out = $('#scan-status');
+  out.textContent = 'Leser oppskriften … (tar gjerne 20–40 sekunder)';
+  try {
+    const images = await Promise.all(files.map(async (f) => {
+      const blob = await shrinkImage(f, 1800); // litt større enn vanlig, så teksten er lesbar
+      const data = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.readAsDataURL(blob); });
+      return { media_type: 'image/jpeg', data };
+    }));
+    const r = await api.readRecipe(images);
+    state.draft = {
+      name: r.name, servings: r.servings || 4, minutes: r.minutes || '', tags: r.tags || [],
+      mealTypes: r.mealTypes?.length ? r.mealTypes : ['DINNER'], intro: r.intro || '',
+      ingredients: r.ingredients.map((i) => ({ name: i.name, amount: i.amount ?? '', unit: i.unit || '', category: i.category || 'annet' })),
+      steps: (r.steps || []).join('\n'),
+    };
+    render();
+  } catch (e) {
+    out.textContent = 'Klarte ikke å lese bildet: ' + e.message;
   }
 }
 

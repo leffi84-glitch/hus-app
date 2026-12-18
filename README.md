@@ -1,4 +1,4 @@
-# Hus-appen – ukesmeny og handleliste (v0.3)
+# Hus-appen – ukesmeny og handleliste (v0.4)
 
 Web-app (PWA) uten byggesteg: rene HTML/CSS/JS-moduler. Åpne `index.html` via en webserver
 (f.eks. `python3 -m http.server` i denne mappa) og legg den på hjemskjermen.
@@ -37,6 +37,14 @@ Web-app (PWA) uten byggesteg: rene HTML/CSS/JS-moduler. Åpne `index.html` via e
 3. Fyll inn `js/config.js`.
 4. Når begge voksne har konto: slå av «Allow new users to sign up».
 
+## Bilder og bildelesing (v0.4)
+- `supabase/02-bilder.sql` lager en privat bøtte «bilder» (mappe per husstand). Kjøres én gang i SQL Editor.
+- `supabase/functions/les-oppskrift/index.ts` leser oppskrifter fra bilder med Claude (claude-opus-5-5,
+  strukturert JSON, automatisk reserve-modell ved avslag). Oppsett i Supabase:
+  1. Edge Functions → Secrets: `ANTHROPIC_API_KEY`.
+  2. Edge Functions → Deploy a new function → Via Editor, navn `les-oppskrift`, lim inn fila, Deploy (Verify JWT på).
+- Oppskrifter som er endret i appen får `edited: true` og overskrives ikke ved ny import av kostholdsplanen.
+
 ## Ikke med ennå
 - Bytte avdeling på varer man legger til selv
-- Bilder til oppskriftene, rester, favoritter, import av oppskrift fra nettside
+- Bildene fra kostholdsplanen, rester, favoritter, import av oppskrift fra nettside

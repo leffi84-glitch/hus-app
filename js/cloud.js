@@ -58,6 +58,35 @@ export class CloudApi {
     return res.status === 204 ? null : res.json().catch(() => null);
   }
 
+  // Bilder i Supabase Storage (privat bøtte «bilder», mappe per husstand).
+  async uploadImage(path, blob) {
+    const res = await fetch(`${this.url}/storage/v1/object/bilder/${path}`, {
+      method: 'POST', body: blob,
+      headers: { apikey: this.key, Authorization: `Bearer ${await this._token()}`, 'Content-Type': blob.type || 'image/jpeg', 'x-upsert': 'true' },
+    }).catch(() => { throw new Error(norskFeil('failed to fetch')); });
+    if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(norskFeil(j.message || j.error || `Feil ${res.status}`)); }
+    return path;
+  }
+  async downloadImage(path) {
+    const res = await fetch(`${this.url}/storage/v1/object/authenticated/bilder/${path}`, {
+      headers: { apikey: this.key, Authorization: `Bearer ${await this._token()}` },
+    });
+    if (!res.ok) throw new Error(`Bilde ikke funnet (${res.status})`);
+    return res.blob();
+  }
+
+  // Les en oppskrift fra bilder med Edge Function «les-oppskrift» (Claude).
+  async readRecipe(images) {
+    const res = await fetch(`${this.url}/functions/v1/les-oppskrift`, {
+      method: 'POST', body: JSON.stringify({ images }),
+      headers: { apikey: this.key, Authorization: `Bearer ${await this._token()}`, 'Content-Type': 'application/json' },
+    }).catch(() => { throw new Error(norskFeil('failed to fetch')); });
+    const j = await res.json().catch(() => ({}));
+    if (res.status === 404) throw new Error('Bildelesing er ikke satt opp ennå (funksjonen «les-oppskrift» mangler i Supabase).');
+    if (!res.ok || !j.recipe) throw new Error(j.error || `Feil ${res.status}`);
+    return j.recipe;
+  }
+
   async myHouseholds() { return this.rest('households?select=id,name,invite_code'); }
   async createHousehold(name) { return this.rest('rpc/create_household', { method: 'POST', body: { p_name: name } }); }
   async joinHousehold(code) { return this.rest('rpc/join_household', { method: 'POST', body: { p_code: code } }); }

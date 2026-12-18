@@ -102,7 +102,8 @@ export class CloudApi {
     const res = await fetch(`${this.url}/functions/v1/kjoleskap`, {
       method: 'POST', body: JSON.stringify(body),
       headers: { apikey: this.key, Authorization: `Bearer ${await this._token()}`, 'Content-Type': 'application/json' },
-    }).catch(() => { throw new Error(norskFeil('failed to fetch')); });
+    }).catch(() => { throw new Error(navigator.onLine === false ? norskFeil('failed to fetch')
+      : 'Fikk ikke svar fra funksjonen «kjoleskap». Sjekk at den er lagt inn (deployet) i Supabase under Edge Functions.'); });
     const j = await res.json().catch(() => ({}));
     if (res.status === 404) throw new Error('Kjøleskapet er ikke satt opp ennå (funksjonen «kjoleskap» mangler i Supabase).');
     if (!res.ok || j.error) throw new Error(j.error || `Feil ${res.status}`);

@@ -149,7 +149,7 @@ async function render() {
   if (!db) return;
   // Hovedmenyen nederst. Handleliste og oppskrifter hører til Matplan.
   const section = FOOD_TABS.some((t) => t.id === state.tab) ? 'meny' : state.tab;
-  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === section));
+  document.querySelectorAll('nav a, .gear').forEach((a) => a.classList.toggle('active', a.dataset.tab === section));
   const view = { hjem: viewHome, meny: viewMenu, liste: viewList, oppskrifter: viewRecipes, innstillinger: viewSettings }[state.tab] || viewHome;
   const html = await view();
   $('#main').innerHTML = (section === 'meny' ? subNav() : '') + html;
@@ -437,7 +437,7 @@ async function viewSettings() {
   return `
     <section class="card">
       <h3>Barnets uker</h3>
-      <p class="muted small">Brukes til å regne ut porsjoner automatisk. Du kan alltid overstyre en enkelt uke på menysiden.</p>
+      <p class="muted small">Brukes til å regne ut porsjoner automatisk. Du kan alltid overstyre en enkelt uke i ukesplanen.</p>
       <label class="radio"><input type="radio" name="parity" value="even" ${hh.childWeekParity === 'even' ? 'checked' : ''}> Partallsuker ${cur % 2 === 0 ? '(denne uka)' : ''}</label>
       <label class="radio"><input type="radio" name="parity" value="odd" ${hh.childWeekParity === 'odd' ? 'checked' : ''}> Oddetallsuker ${cur % 2 === 1 ? '(denne uka)' : ''}</label>
       <label class="radio"><input type="radio" name="parity" value="" ${!hh.childWeekParity ? 'checked' : ''}> Ikke fast</label>

@@ -116,3 +116,19 @@ body.auth nav { display: none; }
 .persons span { flex: 1; }
 .persons button { width: 44px; font-size: 1.3rem; padding: 0; }
 .persons b { min-width: 1.5em; text-align: center; font-size: 1.1rem; }
+
+.seg { display: flex; background: var(--line); border-radius: 10px; padding: 3px; gap: 3px; margin-bottom: 10px; }
+.seg button { flex: 1; border: 0; background: transparent; min-height: 40px; border-radius: 8px; }
+.seg button.on { background: #fff; font-weight: 600; color: var(--green); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.period { margin: 4px 0 6px; font-size: 1.15rem; }
+.suggest { margin: 10px 0; }
+.day-head { display: flex; gap: 6px; align-items: baseline; }
+.day-head .right { margin-left: auto; }
+.day.today { border-color: var(--green); box-shadow: inset 3px 0 0 var(--green); }
+button.danger-soft { color: var(--red); background: transparent; border-color: transparent; }
+details.tpl { margin-top: 14px; }
+details.tpl summary { color: var(--muted); padding: 8px 0; cursor: pointer; }
+.rating { margin-top: 10px; }
+.rating .chips { margin-top: 4px; }
+.rate-ofte { color: var(--green); font-weight: 600; }
+.rate-aldri { color: var(--red); }

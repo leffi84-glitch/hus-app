@@ -4,7 +4,8 @@ import { CloudApi, SyncAdapter } from './cloud.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import {
   DAYS, MEALS, LEVELS, levelLabel, isoWeek, weekKey, shiftWeek, mondayOf, childHere, presentMembers,
-  daySlots, ingredientsFor, buildFromWeek, sortByCategory, formatAmount, formatQty,
+  daySlots, ingredientsFor, buildFromDays, sortByCategory, formatAmount, formatQty,
+  dayRef, RATINGS, suggest, fitsMeal,
 } from './logic.js';
 import { extractData, convert } from './import-kostholdsplan.js';
 
@@ -26,6 +27,7 @@ const state = {
   tplId: null,
   draft: null,
   viewPersons: null,
+  planMode: 'dager', // 'dager' = løpende 7 dager, 'uke' = ukesplan
   editLevel: null,
   recipeFilter: '',
 };
@@ -160,58 +162,86 @@ function renderStatus() {
   $('#status').textContent = txt;
 }
 
+// ---------- matplan ----------
+// De 7 dagene som vises: fra i dag (løpende) eller mandag–søndag i valgt uke.
+function planRefs() {
+  const start = state.planMode === 'uke' ? mondayOf(state.wk) : new Date();
+  return Array.from({ length: 7 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return dayRef(d); });
+}
+async function loadWeeks(refs) {
+  const weeks = {};
+  for (const r of refs) weeks[r.key] ||= (await db.get('weeks', r.key)) || { id: r.key, days: {} };
+  return weeks;
+}
+async function getWeek(key) { return (await db.get('weeks', key)) || { id: key, days: {} }; }
+
 async function viewMenu() {
   const hh = await household();
-  const key = weekKey(state.wk);
-  const week = (await db.get('weeks', key)) || { id: key, days: {} };
+  const refs = planRefs();
+  const weeks = await loadWeeks(refs);
   const recipes = await recipesById();
-  const templates = (await db.list('templates')).sort((a, b) => a.week - b.week);
-  const kid = childHere(week, hh, state.wk);
-  const people = presentMembers(hh, kid);
-  const monday = mondayOf(state.wk);
   const all = Object.values(recipes).sort((a, b) => a.name.localeCompare(b.name, 'nb'));
   const meals = MEALS.filter((m) => hh.meals.includes(m.id));
-  const optsFor = (meal, selected) => all.filter((r) => r.id === selected
-    || (r.mealTypes ? r.mealTypes.includes(meal) : meal === 'DINNER'));
+  const todayKey = dayRef(new Date()).date.getTime();
+  const isWeek = state.planMode === 'uke';
+  const wkDoc = weeks[weekKey(state.wk)];
+  const kid = isWeek ? childHere(wkDoc, hh, state.wk) : null;
+  const templates = isWeek ? (await db.list('templates')).sort((a, b) => a.week - b.week) : [];
 
-  const days = DAYS.map((d, i) => {
-    const date = new Date(monday); date.setDate(monday.getDate() + i);
-    const slots = daySlots(week.days[d.id]);
-    return `<li class="day">
-      <div class="day-head"><b>${d.name}</b> <span class="muted">${date.getDate()}.${date.getMonth() + 1}.</span></div>
+  const days = refs.map((ref) => {
+    const week = weeks[ref.key];
+    const slots = daySlots(week.days[ref.day.id]);
+    const people = presentMembers(hh, childHere(week, hh, ref.wk));
+    const today = ref.date.getTime() === todayKey;
+    return `<li class="day ${today ? 'today' : ''}">
+      <div class="day-head"><b>${today ? 'I dag' : ref.day.name}</b> <span class="muted">${ref.date.getDate()}.${ref.date.getMonth() + 1}.</span>
+        <span class="muted small right">${people.length} pers.</span></div>
       ${meals.map((m) => {
         const slot = slots[m.id] || {};
+        const opts = all.filter((r) => r.id === slot.recipeId || fitsMeal(r, m.id));
         return `<div class="meal">
           <span class="meal-name">${m.name}</span>
-          <select data-day="${d.id}" data-meal="${m.id}" aria-label="${m.name} ${d.name}">
+          <select data-week="${ref.key}" data-day="${ref.day.id}" data-meal="${m.id}" aria-label="${m.name} ${ref.day.name}">
             <option value="">–</option>
-            ${optsFor(m.id, slot.recipeId).map((r) => `<option value="${esc(r.id)}" ${slot.recipeId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}
+            ${opts.map((r) => `<option value="${esc(r.id)}" ${slot.recipeId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}
           </select>
-          ${slot.recipeId && m.id === 'DINNER' ? `<label class="small portions">Porsjoner <input type="number" min="1" max="20" inputmode="numeric" data-portions="${d.id}" value="${slot.portions ?? ''}" placeholder="${people.length}"></label>` : ''}
+          ${slot.recipeId && m.id === 'DINNER' ? `<label class="small portions">Porsjoner <input type="number" min="1" max="20" inputmode="numeric" data-week="${ref.key}" data-portions="${ref.day.id}" value="${slot.portions ?? ''}" placeholder="${people.length}"></label>` : ''}
         </div>`;
       }).join('')}
     </li>`;
   }).join('');
 
+  const first = refs[0].date, last = refs[6].date;
   return `
-    <div class="weeknav">
-      <button data-act="week" data-delta="-1" aria-label="Forrige uke">‹</button>
-      <h2>Uke ${state.wk.week}</h2>
-      <button data-act="week" data-delta="1" aria-label="Neste uke">›</button>
+    <div class="seg" role="tablist">
+      <button class="${isWeek ? '' : 'on'}" data-act="plan-mode" data-mode="dager">Neste 7 dager</button>
+      <button class="${isWeek ? 'on' : ''}" data-act="plan-mode" data-mode="uke">Ukesplan</button>
     </div>
-    <label class="toggle card">
-      <input type="checkbox" data-act="child" ${kid ? 'checked' : ''}>
-      <span>Barnet er her denne uka <span class="muted">(${people.length} personer)</span></span>
-    </label>
-    ${hh.childWeekParity ? '' : '<p class="hint">Tips: sett hvilke uker barnet er her under Innstillinger, så fylles dette ut automatisk.</p>'}
-    ${templates.length ? `<div class="add-row fill">
-      <select id="tpl" aria-label="Ukeplan fra kostholdsplanen">
-        ${templates.map((t, i) => `<option value="${esc(t.id)}" ${(state.tplId ? state.tplId === t.id : i === (state.wk.week - 1) % templates.length) ? 'selected' : ''}>Kostholdsplan ${esc(t.name)}${t.theme ? ' – ' + esc(t.theme) : ''}</option>`).join('')}
-      </select>
-      <button data-act="fill-template">Fyll uka</button>
-    </div>` : ''}
+    ${isWeek ? `
+      <div class="weeknav">
+        <button data-act="week" data-delta="-1" aria-label="Forrige uke">‹</button>
+        <h2>Uke ${state.wk.week}</h2>
+        <button data-act="week" data-delta="1" aria-label="Neste uke">›</button>
+      </div>
+      <label class="toggle card">
+        <input type="checkbox" data-act="child" ${kid ? 'checked' : ''}>
+        <span>Barnet er her denne uka <span class="muted">(${presentMembers(hh, kid).length} personer)</span></span>
+      </label>
+      ${hh.childWeekParity ? '' : '<p class="hint">Tips: sett hvilke uker barnet er her under Innstillinger, så fylles dette ut automatisk.</p>'}`
+    : `<h2 class="period">${first.getDate()}.${first.getMonth() + 1}. – ${last.getDate()}.${last.getMonth() + 1}.</h2>`}
+    <div class="chips suggest">
+      ${meals.map((m) => `<button class="chip" data-act="suggest" data-meal="${m.id}">Foreslå ${m.name.toLowerCase()}</button>`).join('')}
+    </div>
     <ul class="days">${days}</ul>
-    <button class="primary wide" data-act="to-list">Legg ukas ingredienser i handlelista</button>`;
+    <button class="primary wide" data-act="to-list">Legg ${isWeek ? 'ukas' : 'de 7 dagenes'} ingredienser i handlelista</button>
+    <button class="wide danger-soft" data-act="clear-plan">Tøm ${isWeek ? 'uka' : 'de 7 dagene'}</button>
+    ${templates.length ? `<details class="tpl"><summary>Fyll uka fra en ferdig uke</summary>
+      <div class="add-row fill">
+        <select id="tpl" aria-label="Ferdig uke">
+          ${templates.map((t) => `<option value="${esc(t.id)}" ${state.tplId === t.id ? 'selected' : ''}>Ferdig uke ${t.week}</option>`).join('')}
+        </select>
+        <button data-act="fill-template">Fyll uka</button>
+      </div></details>` : ''}`;
 }
 
 async function viewList() {
@@ -232,7 +262,7 @@ async function viewList() {
       <input name="name" placeholder="Legg til vare …" autocomplete="off" required>
       <button class="primary">+</button>
     </form>
-    ${open.length === 0 ? '<p class="hint">Lista er tom. Legg til varer over, eller fra ukesmenyen.</p>' : ''}
+    ${open.length === 0 ? '<p class="hint">Lista er tom. Legg til varer over, eller fra matplanen.</p>' : ''}
     ${Object.entries(groups).map(([cat, list]) => `
       <h3 class="cat">${esc(catName[cat] || 'Annet')}</h3><ul class="items">${list.map(row).join('')}</ul>`).join('')}
     ${done.length ? `<details class="done"><summary>I handlekurven (${done.length})</summary>
@@ -262,7 +292,7 @@ async function viewRecipes() {
       <li class="card recipe ${r.photo ? 'has-photo' : ''}" data-act="open-recipe" data-id="${esc(r.id)}">
         ${r.photo ? `<img class="thumb" data-photo="${esc(r.photo)}" alt="" loading="lazy">` : ''}
         <b>${esc(r.name)}</b>
-        <div class="muted small">${r.minutes ? r.minutes + ' min · ' : ''}${r.mealTypes ? r.mealTypes.map((m) => mealNames[m]).join(', ') : r.servings + ' porsjoner'}</div>
+        <div class="muted small">${r.rating && r.rating !== 'innimellom' ? `<span class="rate-${r.rating}">${RATINGS.find((x) => x.id === r.rating).name}</span> · ` : ''}${r.minutes ? r.minutes + ' min · ' : ''}${r.mealTypes ? r.mealTypes.map((m) => mealNames[m]).join(', ') : r.servings + ' porsjoner'}</div>
         ${(r.tags || []).length ? `<div class="tags">${r.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
       </li>`).join('') || '<p class="hint">Ingen oppskrifter funnet.</p>'}</ul>`;
 }
@@ -283,6 +313,9 @@ async function viewRecipe() {
       <p class="muted small">${r.minutes ? r.minutes + ' min' : ''}${r.source === 'kostholdsplan' ? ' · fra kostholdsplanen' : ''}${r.edited && r.source ? ' (endret)' : ''}</p>
       ${r.intro ? `<p>${esc(r.intro)}</p>` : ''}
       ${r.variants ? `<div class="chips">${LEVELS.map((l) => `<button class="chip ${l === level ? 'on' : ''}" data-act="view-level" data-level="${l}">${levelLabel(l)}</button>`).join('')}</div>` : ''}
+      <div class="rating"><span class="muted small">Foreslås</span>
+        <div class="chips">${RATINGS.map((x) => `<button class="chip ${(r.rating || 'innimellom') === x.id ? 'on' : ''}" data-act="rate" data-id="${esc(r.id)}" data-rating="${x.id}">${x.name}</button>`).join('')}</div>
+      </div>
       <div class="persons">
         <span>Antall personer</span>
         <button type="button" data-act="persons" data-delta="-1" aria-label="Færre" ${persons <= 1 ? 'disabled' : ''}>−</button>
@@ -422,7 +455,14 @@ async function onClick(e) {
   }
   if (act === 'sync-now') { await db.sync(); render(); }
   if (act === 'week') { state.wk = shiftWeek(state.wk, +t.dataset.delta); render(); }
-  if (act === 'to-list') await addWeekToList();
+  if (act === 'to-list') await addPlanToList();
+  if (act === 'plan-mode') { state.planMode = t.dataset.mode; if (t.dataset.mode === 'uke') state.wk = isoWeek(new Date()); render(); }
+  if (act === 'suggest') await suggestMeal(t.dataset.meal);
+  if (act === 'clear-plan') await clearPlan(t);
+  if (act === 'rate') {
+    const r = await db.get('recipes', t.dataset.id);
+    await db.put('recipes', { ...r, rating: t.dataset.rating }); render();
+  }
   if (act === 'clear-checked') { await db.removeWhere('shopping', (i) => i.checked); render(); }
   if (act === 'new-recipe') { state.editRecipeId = 'ny'; state.draft = null; render(); }
   if (act === 'edit-recipe') { state.editRecipeId = t.dataset.id; state.editLevel = state.viewLevel; render(); }
@@ -449,13 +489,13 @@ async function onClick(e) {
 async function onChange(e) {
   const t = e.target;
   if (t.dataset.day) {
-    const week = await currentWeek();
+    const week = await getWeek(t.dataset.week);
     const slots = { ...daySlots(week.days[t.dataset.day]) };
     if (t.value) slots[t.dataset.meal] = { recipeId: t.value }; else delete slots[t.dataset.meal];
     week.days[t.dataset.day] = slots;
     await db.put('weeks', week); render();
   } else if (t.dataset.portions) {
-    const week = await currentWeek();
+    const week = await getWeek(t.dataset.week);
     const slots = { ...daySlots(week.days[t.dataset.portions]) };
     if (slots.DINNER) slots.DINNER.portions = t.value ? +t.value : undefined;
     week.days[t.dataset.portions] = slots;
@@ -572,22 +612,54 @@ async function currentWeek() {
   return (await db.get('weeks', key)) || { id: key, days: {} };
 }
 
-// Legger ukas ingredienser i lista. Kjøres den på nytt, byttes ukas linjer ut,
-// men det du allerede har krysset av beholdes, og egne varer røres ikke.
-async function addWeekToList() {
+// Legger ingrediensene for dagene som vises i handlelista. Varer som kom fra matplanen
+// tidligere byttes ut (så ingenting dobles), men det som er krysset av beholdes,
+// og varer dere har skrevet inn selv røres ikke.
+async function addPlanToList() {
   const hh = await household();
-  const week = await currentWeek();
-  const key = week.id;
-  const people = presentMembers(hh, childHere(week, hh, state.wk));
-  const lines = buildFromWeek(week, await recipesById(), people);
-  if (!lines.length) { toast('Velg minst én middag først.'); return; }
-  const old = (await db.list('shopping')).filter((i) => i.weekKey === key);
+  const refs = planRefs();
+  const weeks = await loadWeeks(refs);
+  const days = refs.map((ref) => ({
+    slots: daySlots(weeks[ref.key].days[ref.day.id]),
+    people: presentMembers(hh, childHere(weeks[ref.key], hh, ref.wk)),
+  }));
+  const lines = buildFromDays(days, await recipesById());
+  if (!lines.length) { toast('Velg minst én rett først.'); return; }
+  const old = (await db.list('shopping')).filter((i) => i.weekKey);
   const wasChecked = new Set(old.filter((i) => i.checked).map((i) => `${i.name.toLowerCase()}|${i.unit}`));
-  await db.removeWhere('shopping', (i) => i.weekKey === key);
+  await db.removeWhere('shopping', (i) => !!i.weekKey);
   await db.putMany('shopping', lines.map((l) => ({
-    ...l, weekKey: key, checked: wasChecked.has(`${l.name.toLowerCase()}|${l.unit}`),
+    ...l, weekKey: 'matplan', checked: wasChecked.has(`${l.name.toLowerCase()}|${l.unit}`),
   })));
   location.hash = 'liste';
+}
+
+// Foreslå retter for ett måltid på dagene som vises, vektet etter rangeringen.
+async function suggestMeal(meal) {
+  const refs = planRefs();
+  const weeks = await loadWeeks(refs);
+  const current = refs.map((ref) => daySlots(weeks[ref.key].days[ref.day.id])[meal]?.recipeId || null);
+  const picks = suggest(current, await db.list('recipes'), meal);
+  if (picks.every((p, i) => p === current[i]) && !picks.some(Boolean)) {
+    toast('Ingen oppskrifter å foreslå for dette måltidet.'); return;
+  }
+  refs.forEach((ref, i) => {
+    const w = weeks[ref.key];
+    const slots = { ...daySlots(w.days[ref.day.id]) };
+    if (picks[i] && picks[i] !== current[i]) slots[meal] = { recipeId: picks[i] };
+    w.days[ref.day.id] = slots;
+  });
+  for (const w of Object.values(weeks)) await db.put('weeks', w);
+  render();
+}
+
+async function clearPlan(btn) {
+  if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = 'Trykk igjen for å tømme'; return; }
+  const refs = planRefs();
+  const weeks = await loadWeeks(refs);
+  for (const ref of refs) delete weeks[ref.key].days[ref.day.id];
+  for (const w of Object.values(weeks)) await db.put('weeks', w);
+  render();
 }
 
 // Fyll uka fra en av ukeplanene i kostholdsplanen. Bare måltidene dere planlegger tas med.
@@ -634,6 +706,8 @@ async function importPlan(file) {
     }
     for (const r of recipes) {
       if (photoPath[r.imageIndex] && !existing[r.id]?.photo) r.photo = photoPath[r.imageIndex];
+      if (existing[r.id]?.photo) r.photo = existing[r.id].photo;
+      if (existing[r.id]?.rating) r.rating = existing[r.id].rating;
       delete r.imageIndex;
     }
     // Oppskrifter dere har endret selv beholdes som de er (men får bilde hvis de mangler det).

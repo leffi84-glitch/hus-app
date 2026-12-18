@@ -103,6 +103,12 @@ function roundNice(n, unit) {
 // Et måltid kan overstyre antall porsjoner (f.eks. gjester).
 export function buildFromWeek(weekDoc, recipesById, people) {
   if (typeof people === 'number') people = Array.from({ length: people }, () => ({ level: null, portion: 1 }));
+  return buildFromDays(DAYS.map((d) => ({ slots: daySlots(weekDoc?.days?.[d.id]), people })), recipesById);
+}
+
+// Samme, men for en vilkårlig rekke dager (f.eks. de neste 7 dagene), der hver dag
+// har sine egne måltider og sine egne spisende (barnet kan være her bare noen av dagene).
+export function buildFromDays(days, recipesById) {
   const merged = new Map();
   const add = (i, factor, recipeName) => {
     if (i.pantry) return;
@@ -118,8 +124,8 @@ export function buildFromWeek(weekDoc, recipesById, people) {
     if (i.g) { e.grams += amt * i.g; e.gPer.set(i.unit, i.g); } else e.gramsKnown = false;
     e.recipes.add(recipeName);
   };
-  for (const day of DAYS) {
-    for (const slot of Object.values(daySlots(weekDoc?.days?.[day.id]))) {
+  for (const { slots, people } of days) {
+    for (const slot of Object.values(slots || {})) {
       const r = slot?.recipeId && recipesById[slot.recipeId];
       if (!r) continue;
       const eaters = slot.portions
@@ -161,4 +167,43 @@ export function formatQty(x, unit) {
   const [v, s] = fr.reduce((best, f) => (Math.abs(frac - f[0]) < Math.abs(frac - best[0]) ? f : best));
   const w = v === 1 ? whole + 1 : whole;
   return w ? `${w}${s ? ' ' + s : ''}` : (s || '1/4');
+}
+
+// Datoen som (ISO-uke, ukedag), slik ukesplanene er lagret.
+export function dayRef(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const wk = isoWeek(d);
+  return { date: d, wk, key: weekKey(wk), day: DAYS[(d.getDay() + 6) % 7] };
+}
+
+// Hvor ofte en rett skal foreslås.
+export const RATINGS = [
+  { id: 'ofte', name: 'Ofte', weight: 4 },
+  { id: 'innimellom', name: 'Innimellom', weight: 2 },
+  { id: 'sjelden', name: 'Sjelden', weight: 1 },
+  { id: 'aldri', name: 'Aldri', weight: 0 },
+];
+export const ratingWeight = (r) => (RATINGS.find((x) => x.id === r.rating) || RATINGS[1]).weight;
+export const fitsMeal = (r, meal) => (r.mealTypes ? r.mealTypes.includes(meal) : meal === 'DINNER');
+
+// Foreslå retter til tomme plasser. current: liste med recipeId eller null per dag.
+// Fylles bare de tomme; er alle fylt fra før, lages et helt nytt forslag.
+// Trekker vektet etter rangering og unngår gjentakelser så langt det går.
+export function suggest(current, recipes, meal, rand = Math.random) {
+  const pool0 = recipes.filter((r) => fitsMeal(r, meal) && ratingWeight(r) > 0);
+  if (!pool0.length) return current.slice();
+  const fillAll = current.every(Boolean);
+  const out = fillAll ? current.map(() => null) : current.slice();
+  const used = new Set(out.filter(Boolean));
+  let pool = pool0.filter((r) => !used.has(r.id));
+  for (let i = 0; i < out.length; i++) {
+    if (out[i]) continue;
+    if (!pool.length) pool = pool0.slice();
+    const total = pool.reduce((s, r) => s + ratingWeight(r), 0);
+    let x = rand() * total, k = 0;
+    while (k < pool.length - 1 && (x -= ratingWeight(pool[k])) >= 0) k++;
+    out[i] = pool[k].id;
+    pool.splice(k, 1);
+  }
+  return out;
 }

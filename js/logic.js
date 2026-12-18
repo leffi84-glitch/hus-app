@@ -207,3 +207,29 @@ export function suggest(current, recipes, meal, rand = Math.random) {
   }
   return out;
 }
+
+// ---------- kjøleskap ----------
+// Normaliser et varenavn for enkel sammenligning: små bokstaver, uten tall/tegn og vanlige ord.
+const STOP = new Set(['ca', 'stk', 'pk', 'pakke', 'g', 'kg', 'l', 'dl', 'ml', 'fersk', 'ferske', 'frisk', 'og', 'med', 'i', 'av']);
+export function normName(s) {
+  return String(s || '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^a-zæøå ]+/g, ' ')
+    .split(/\s+/).filter((w) => w.length > 1 && !STOP.has(w)).join(' ');
+}
+// Finn en vare fra kjøleskapet som ser ut til å passe en vare i handlelista.
+// «lettmelk» passer «melk», «kokt skinke» passer «skinke», men «sukker» passer ikke «sukkererter».
+export function fridgeMatch(name, fridgeItems) {
+  const n = normName(name);
+  if (!n) return null;
+  const words = n.split(' ');
+  let best = null;
+  for (const it of fridgeItems || []) {
+    const f = normName(it.name);
+    if (!f) continue;
+    const fw = f.split(' ');
+    let score = 0;
+    if (f === n) score = 3;
+    else if (words.some((w) => w.length >= 3 && fw.some((x) => x === w || (x.endsWith(w) && w.length >= 4) || (w.endsWith(x) && x.length >= 4)))) score = 2;
+    if (score && (!best || score > best.score)) best = { score, item: it };
+  }
+  return best?.item || null;
+}

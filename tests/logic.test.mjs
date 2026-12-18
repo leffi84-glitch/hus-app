@@ -32,3 +32,12 @@ const ref = dayRef(new Date(2026, 11, 31));
 assert(ref.key === '2026-U53' && ref.day.id === 'tor', '31.12.2026 = torsdag uke 53');
 const L = buildFromDays([{ slots: { DINNER: { recipeId: 'r-taco' } }, people: [{}, {}] }, { slots: { DINNER: { recipeId: 'r-taco' } }, people: [{}, {}, {}, {}] }], byId);
 assert(L.find((l) => l.name === 'Kjøttdeig').amount === 600, 'buildFromDays: 2+4 porsjoner taco = 600 g kjøttdeig');
+
+// Kjøleskap: enkel navnematching mot handlelista
+{
+  const { fridgeMatch } = await import('../js/logic.js');
+  const f = [{ name: 'lettmelk' }, { name: 'kokt skinke' }, { name: 'egg' }, { name: 'sukker' }];
+  assert(fridgeMatch('Melk', f)?.name === 'lettmelk', 'kjøleskap: melk ~ lettmelk');
+  assert(fridgeMatch('Skinke', f)?.name === 'kokt skinke', 'kjøleskap: skinke ~ kokt skinke');
+  assert(!fridgeMatch('Sukkererter', f), 'kjøleskap: sukkererter passer ikke sukker');
+}

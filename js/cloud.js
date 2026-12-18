@@ -87,6 +87,28 @@ export class CloudApi {
     return j.recipe;
   }
 
+  // Slett bilder fra lagringen (f.eks. gamle kjøleskapsbilder).
+  async deleteImages(paths) {
+    if (!paths.length) return;
+    const res = await fetch(`${this.url}/storage/v1/object/bilder`, {
+      method: 'DELETE', body: JSON.stringify({ prefixes: paths }),
+      headers: { apikey: this.key, Authorization: `Bearer ${await this._token()}`, 'Content-Type': 'application/json' },
+    }).catch(() => { throw new Error(norskFeil('failed to fetch')); });
+    if (!res.ok) throw new Error(`Klarte ikke å slette bilder (${res.status})`);
+  }
+
+  // Kjøleskap: tolk bilder (mode «analyser») eller foreslå retter (mode «forslag»). Edge Function «kjoleskap».
+  async fridge(body) {
+    const res = await fetch(`${this.url}/functions/v1/kjoleskap`, {
+      method: 'POST', body: JSON.stringify(body),
+      headers: { apikey: this.key, Authorization: `Bearer ${await this._token()}`, 'Content-Type': 'application/json' },
+    }).catch(() => { throw new Error(norskFeil('failed to fetch')); });
+    const j = await res.json().catch(() => ({}));
+    if (res.status === 404) throw new Error('Kjøleskapet er ikke satt opp ennå (funksjonen «kjoleskap» mangler i Supabase).');
+    if (!res.ok || j.error) throw new Error(j.error || `Feil ${res.status}`);
+    return j;
+  }
+
   async myHouseholds() { return this.rest('households?select=id,name,invite_code'); }
   async createHousehold(name) { return this.rest('rpc/create_household', { method: 'POST', body: { p_name: name } }); }
   async joinHousehold(code) { return this.rest('rpc/join_household', { method: 'POST', body: { p_code: code } }); }

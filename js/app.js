@@ -5,11 +5,11 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import {
   DAYS, MEALS, LEVELS, levelLabel, isoWeek, weekKey, shiftWeek, mondayOf, childHere, presentMembers,
   daySlots, ingredientsFor, buildFromDays, sortByCategory, formatAmount, formatQty,
-  dayRef, RATINGS, suggest, fitsMeal,
+  dayRef, RATINGS, suggest, fitsMeal, fridgeMatch,
 } from './logic.js';
 import { extractData, convert } from './import-kostholdsplan.js';
 
-const COLS = ['recipes', 'weeks', 'shopping', 'settings', 'templates'];
+const COLS = ['recipes', 'weeks', 'shopping', 'settings', 'templates', 'fridge'];
 const HH_KEY = 'husapp:_household';
 let db = null;   // LocalAdapter eller SyncAdapter
 let api = null;  // CloudApi når Supabase er satt opp
@@ -27,6 +27,8 @@ const state = {
   tplId: null,
   draft: null,
   viewPersons: null,
+  fridgeSel: null, // valgte kjøleskapsbilder (sti -> true)
+  fridgeBusy: '',
   planMode: 'dager', // 'dager' = løpende 7 dager, 'uke' = ukesplan
   editLevel: null,
   recipeFilter: '',
@@ -150,7 +152,7 @@ async function render() {
   // Hovedmenyen nederst. Handleliste og oppskrifter hører til Matplan.
   const section = FOOD_TABS.some((t) => t.id === state.tab) ? 'meny' : state.tab;
   document.querySelectorAll('nav a, .gear').forEach((a) => a.classList.toggle('active', a.dataset.tab === section));
-  const view = { hjem: viewHome, meny: viewMenu, liste: viewList, oppskrifter: viewRecipes, innstillinger: viewSettings }[state.tab] || viewHome;
+  const view = { hjem: viewHome, meny: viewMenu, liste: viewList, oppskrifter: viewRecipes, kjoleskap: viewFridge, innstillinger: viewSettings }[state.tab] || viewHome;
   const html = await view();
   $('#main').innerHTML = (section === 'meny' ? subNav() : '') + html;
   renderStatus();
@@ -196,9 +198,137 @@ async function shoppingCard() {
     <b>${left ? `${left} ${left === 1 ? 'vare' : 'varer'} igjen` : 'Tom'}</b><span class="link small">Åpne ›</span></a>`;
 }
 
+// ---------- kjøleskap ----------
+// Alt om kjøleskapet ligger i ett dokument: { photos: [{path, ts}], inventory, suggestions }.
+const FRIDGE_MAX = 10;
+async function fridgeState() { return (await db.get('fridge', 'state')) || { id: 'state', photos: [] }; }
+const ago = (ts) => {
+  const min = Math.round((Date.now() - ts) / 60000);
+  if (min < 60) return `${Math.max(1, min)} min siden`;
+  if (min < 48 * 60) return `${Math.round(min / 60)} t siden`;
+  return new Date(ts).toLocaleDateString('nb-NO', { day: 'numeric', month: 'short' });
+};
+
+async function viewFridge() {
+  if (!api) return '<p class="hint">Kjøleskapet trenger innlogging (Supabase), fordi bildene tolkes på serveren.</p>';
+  const fs = await fridgeState();
+  const photos = fs.photos || [];
+  const sel = state.fridgeSel || {};
+  const nSel = photos.filter((p) => sel[p.path]).length;
+  const inv = fs.inventory;
+  const sug = fs.suggestions;
+  const recipes = sug ? await recipesById() : {};
+  const busy = state.fridgeBusy;
+  const groups = {};
+  for (const it of inv?.items || []) (groups[it.category] ||= []).push(it);
+
+  return `
+    <section class="card fridge">
+      <h3>Bilder av kjøleskapet</h3>
+      <p class="muted small">Ta ett eller flere bilder: hyller, dør og skuffer. Velg bildene som hører sammen, og trykk «Se hva vi har».</p>
+      <label class="primary wide file-btn">📷 Ta bilder<input type="file" id="fridge-file" accept="image/*" capture="environment" multiple hidden></label>
+      <label class="wide file-btn">Velg fra galleriet<input type="file" id="fridge-file2" accept="image/*" multiple hidden></label>
+      ${photos.length ? `<ul class="fridge-photos">${photos.map((p) => `
+        <li class="${sel[p.path] ? 'on' : ''}" data-act="fridge-pick" data-path="${esc(p.path)}">
+          <img data-photo="${esc(p.path)}" alt=""><span class="small">${esc(ago(p.ts))}</span>
+        </li>`).join('')}</ul>
+        <p class="muted small">De siste ${FRIDGE_MAX} bildene lagres. Trykk på et bilde for å velge det bort eller ta det med.</p>
+        <button class="primary wide" data-act="fridge-analyse" ${nSel && !busy ? '' : 'disabled'}>Se hva vi har (${nSel} ${nSel === 1 ? 'bilde' : 'bilder'})</button>` : ''}
+      <p class="small" id="fridge-status">${esc(busy)}</p>
+    </section>
+    ${inv ? `<section class="card">
+      <h3>I kjøleskapet <span class="muted small">${esc(ago(inv.ts))}</span></h3>
+      ${inv.items.length ? Object.entries(groups).map(([cat, list]) => `
+        <h4 class="cat">${esc(catName[cat] || 'Annet')}</h4>
+        <ul class="fridge-items">${list.map((it) => `<li><span>${esc(it.name)}${it.sure ? '' : ' <span class="muted small">(usikker)</span>'}</span>
+          <span class="muted">${esc(it.amount || '')}</span></li>`).join('')}</ul>`).join('') : '<p class="hint">Fant ingen varer.</p>'}
+      ${inv.note ? `<p class="muted small">${esc(inv.note)}</p>` : ''}
+      <p class="muted small">Varer i handlelista som ser ut til å være her, får en merknad 🧊.</p>
+      <button class="wide" data-act="fridge-suggest" ${inv.items.length && !busy ? '' : 'disabled'}>Foreslå hva vi kan lage</button>
+    </section>` : ''}
+    ${sug ? `<section class="card">
+      <h3>Forslag</h3>
+      ${sug.fromRecipes.length ? `<ul class="fridge-sug">${sug.fromRecipes.map((x) => recipes[x.id] ? `
+        <li data-act="open-recipe" data-id="${esc(x.id)}" data-go="oppskrifter"><b>${esc(recipes[x.id].name)}</b>
+          <span class="small">${esc(x.reason)}</span>
+          ${x.missing.length ? `<span class="muted small">Mangler: ${esc(x.missing.join(', '))}</span>` : ''}</li>` : '').join('')}</ul>` : ''}
+      ${sug.ideas.length ? `<h4>Andre idéer</h4><ul class="fridge-sug">${sug.ideas.map((x) => `<li><b>${esc(x.name)}</b><span class="small">${esc(x.description)}</span></li>`).join('')}</ul>` : ''}
+    </section>` : ''}`;
+}
+
+const toBase64 = (blob) => new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.readAsDataURL(blob); });
+
+// Nye bilder: krympes (1568 px er det Claude uansett bruker), lastes opp, og de eldste over 10 slettes.
+async function addFridgePhotos(files) {
+  state.fridgeBusy = `Laster opp ${files.length} ${files.length === 1 ? 'bilde' : 'bilder'} …`; render();
+  try {
+    const hhId = cachedHousehold().id;
+    const ts = Date.now();
+    const added = await Promise.all(files.map(async (f, i) => {
+      const blob = await shrinkImage(f, 1568);
+      const path = await api.uploadImage(`${hhId}/kjoleskap/${ts}-${i}.jpg`, blob);
+      // Legg bildet rett i cachen, så det vises uten å lastes ned igjen.
+      try { (await caches.open('husapp-bilder')).put(new Request(`/_bilder/${path}`), new Response(blob, { headers: { 'Content-Type': 'image/jpeg' } })); } catch {}
+      return { path, ts };
+    }));
+    const fs = await fridgeState();
+    const all = [...added, ...(fs.photos || [])];
+    const keep = all.slice(0, FRIDGE_MAX), drop = all.slice(FRIDGE_MAX);
+    await db.put('fridge', { ...fs, photos: keep });
+    // De nye bildene velges, de gamle velges bort.
+    state.fridgeSel = Object.fromEntries(added.map((p) => [p.path, true]));
+    api.deleteImages(drop.map((p) => p.path)).catch(() => {});
+    state.fridgeBusy = '';
+  } catch (e) {
+    state.fridgeBusy = 'Klarte ikke å laste opp: ' + e.message;
+  }
+  render();
+}
+
+async function analyseFridge() {
+  const fs = await fridgeState();
+  const chosen = (fs.photos || []).filter((p) => state.fridgeSel?.[p.path]);
+  if (!chosen.length) return;
+  state.fridgeBusy = `Ser på ${chosen.length} ${chosen.length === 1 ? 'bilde' : 'bilder'} … (tar gjerne 20–60 sekunder)`; render();
+  try {
+    const images = await Promise.all(chosen.map(async (p) => {
+      let blob = null;
+      try { blob = await (await caches.open('husapp-bilder')).match(new Request(`/_bilder/${p.path}`)).then((r) => r?.blob()); } catch {}
+      blob ||= await api.downloadImage(p.path);
+      return { media_type: 'image/jpeg', data: await toBase64(blob) };
+    }));
+    const { inventory } = await api.fridge({ mode: 'analyser', images });
+    await db.put('fridge', { ...(await fridgeState()), inventory: { ...inventory, ts: Date.now() }, suggestions: null });
+    state.fridgeBusy = '';
+  } catch (e) {
+    state.fridgeBusy = 'Klarte ikke å tolke bildene: ' + e.message;
+  }
+  render();
+}
+
+async function suggestFromFridge() {
+  const fs = await fridgeState();
+  if (!fs.inventory?.items?.length) return;
+  state.fridgeBusy = 'Finner forslag …'; render();
+  try {
+    const hh = await household();
+    const recipes = (await db.list('recipes')).filter((r) => r.rating !== 'aldri').map((r) => ({
+      id: r.id, name: r.name, meal: (r.mealTypes || ['DINNER']).join('/'),
+      ings: ingredientsFor(r, mainLevel(hh)).map((i) => i.foodName || i.name),
+    }));
+    const { suggestions } = await api.fridge({ mode: 'forslag', items: fs.inventory.items.map((i) => i.name), recipes });
+    await db.put('fridge', { ...(await fridgeState()), suggestions });
+    state.fridgeBusy = '';
+  } catch (e) {
+    state.fridgeBusy = 'Klarte ikke å lage forslag: ' + e.message;
+  }
+  render();
+}
+
 // ---------- matplan ----------
 const FOOD_TABS = [
   { id: 'meny', name: 'Plan' }, { id: 'liste', name: 'Handleliste' }, { id: 'oppskrifter', name: 'Oppskrifter' },
+  { id: 'kjoleskap', name: 'Kjøleskap' },
 ];
 const subNav = () => `<nav class="subnav">${FOOD_TABS.map((t) =>
   `<a href="#${t.id}" class="${state.tab === t.id ? 'on' : ''}">${t.name}</a>`).join('')}</nav>`;
@@ -286,6 +416,11 @@ async function viewMenu() {
 
 async function viewList() {
   const items = sortByCategory(await db.list('shopping'));
+  const inv = (await fridgeState()).inventory;
+  const fridgeNote = (i) => {
+    const hit = !i.checked && inv?.items?.length && fridgeMatch(i.name, inv.items);
+    return hit ? `<div class="fridge-note">🧊 Kanskje i kjøleskapet: ${esc(hit.name)}${hit.amount ? ` (${esc(hit.amount)})` : ''}</div>` : '';
+  };
   const open = items.filter((i) => !i.checked);
   const done = items.filter((i) => i.checked);
   const groups = {};
@@ -295,6 +430,7 @@ async function viewList() {
       <span class="name">${esc(i.name)}</span>
       <span class="amt">${esc(formatAmount(i.amount))} ${esc(i.unit || '')}</span></label>
       ${i.recipes?.length ? `<div class="from muted">${esc(i.recipes.join(', '))}</div>` : ''}
+      ${fridgeNote(i)}
     </li>`;
 
   return `
@@ -511,6 +647,12 @@ async function onClick(e) {
     if (t.dataset.go && state.tab !== t.dataset.go) { state.tab = t.dataset.go; history.replaceState(null, '', '#' + t.dataset.go); }
     render(); scrollTo(0, 0);
   }
+  if (act === 'fridge-pick') {
+    state.fridgeSel ||= {};
+    state.fridgeSel[t.dataset.path] = !state.fridgeSel[t.dataset.path]; render();
+  }
+  if (act === 'fridge-analyse') await analyseFridge();
+  if (act === 'fridge-suggest') await suggestFromFridge();
   if (act === 'edit-level') { state.editLevel = t.dataset.level; render(); }
   if (act === 'persons') { state.viewPersons = Math.max(1, Math.min(20, (+$('.persons b').textContent) + +t.dataset.delta)); render(); }
   if (act === 'view-level') { state.viewLevel = t.dataset.level; render(); }
@@ -551,6 +693,8 @@ async function onChange(e) {
     await db.put('settings', { ...hh, meals: MEALS.map((m) => m.id).filter((id) => on.has(id)) });
   } else if (t.id === 'scan-file' && t.files.length) {
     await scanRecipe([...t.files].slice(0, 4));
+  } else if ((t.id === 'fridge-file' || t.id === 'fridge-file2') && t.files.length) {
+    await addFridgePhotos([...t.files].slice(0, FRIDGE_MAX));
   } else if (t.id === 'tpl') {
     state.tplId = t.value;
   } else if (t.id === 'kp-file' && t.files[0]) {

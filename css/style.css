@@ -149,3 +149,20 @@ nav.subnav a.on { color: var(--green); font-weight: 600; border-bottom-color: va
 header h1 a { color: inherit; text-decoration: none; }
 .gear { font-size: 1.35rem; text-decoration: none; width: 44px; height: 44px; display: grid; place-items: center; margin: -10px -10px -10px 0; border-radius: 50%; }
 .gear.active { background: rgba(255,255,255,.18); }
+
+/* Kjøleskap */
+nav.subnav a { font-size: .88rem; }
+label.file-btn { display: flex; align-items: center; justify-content: center; min-height: 44px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; margin-top: 10px; }
+label.file-btn.primary { background: var(--green); color: #fff; border-color: var(--green); font-weight: 600; }
+.fridge-photos { list-style: none; padding: 0; margin: 12px 0 4px; display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.fridge-photos li { position: relative; border-radius: 8px; overflow: hidden; border: 3px solid transparent; opacity: .55; cursor: pointer; }
+.fridge-photos li.on { border-color: var(--green); opacity: 1; }
+.fridge-photos li.on::after { content: '✓'; position: absolute; top: 2px; right: 4px; color: #fff; background: var(--green); border-radius: 50%; width: 20px; height: 20px; text-align: center; line-height: 20px; font-size: .8rem; }
+.fridge-photos img { display: block; width: 100%; aspect-ratio: 3/4; object-fit: cover; background: #eee; }
+.fridge-photos span { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.5); color: #fff; padding: 1px 4px; }
+.fridge-items, .fridge-sug { list-style: none; padding: 0; margin: 4px 0 8px; }
+.fridge-items li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.fridge-sug li { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.fridge-sug li[data-act] { cursor: pointer; }
+.fridge-sug li[data-act] b { color: var(--green); }
+.fridge-note { font-size: .85rem; color: #1d6fa5; margin: 2px 0 0 30px; }

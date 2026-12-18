@@ -45,6 +45,12 @@ Web-app (PWA) uten byggesteg: rene HTML/CSS/JS-moduler. Åpne `index.html` via e
   2. Edge Functions → Deploy a new function → Via Editor, navn `les-oppskrift`, lim inn fila, Deploy (Verify JWT på).
 - Oppskrifter som er endret i appen får `edited: true` og overskrives ikke ved ny import av kostholdsplanen.
 
+## Kjøleskap (v0.5)
+- Matplan → Kjøleskap: ta flere bilder (krympes til 1568 px), de siste 10 lagres i `bilder/<husstand>/kjoleskap/`.
+- «Se hva vi har» sender valgte bilder til `supabase/functions/kjoleskap` (mode `analyser`), «Foreslå hva vi kan lage» bruker mode `forslag`.
+- Handlelista får merknaden 🧊 på varer som ser ut til å være i kjøleskapet (enkel navnematching i `logic.js`).
+- Oppsett: Edge Functions → Deploy a new function → Via Editor, navn `kjoleskap`, lim inn fila, Deploy. Bruker samme `ANTHROPIC_API_KEY`.
+
 ## Ikke med ennå
 - Bytte avdeling på varer man legger til selv
 - Bildene fra kostholdsplanen, rester, favoritter, import av oppskrift fra nettside

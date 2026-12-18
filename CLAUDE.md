@@ -9,4 +9,5 @@ Felles app for husstanden (to voksne + barn annenhver uke). Brukeren skriver nor
 - Når filer endres: bump `CACHE` i `sw.js`, ellers får telefonene gammel versjon fra cache.
 - Tester: `node tests/logic.test.mjs` og `node tests/sync.test.mjs`.
 - Bilder: privat Storage-bøtte `bilder`, sti `<husstand-id>/...`. Bildelesing via Edge Function `les-oppskrift` (Anthropic-nøkkel som Supabase-secret, aldri i klienten).
+- Kjøleskap: samling `fridge`, dokument `state` (siste 10 bilder i `bilder/<husstand>/kjoleskap/`, innhold, forslag). Edge Function `kjoleskap` (mode `analyser`/`forslag`).
 - Kostholdsplanens oppskrifter er kjøpt innhold: aldri legg dem eller fila i repoet.

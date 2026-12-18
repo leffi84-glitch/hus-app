@@ -61,6 +61,9 @@ Web-app (PWA) uten byggesteg: rene HTML/CSS/JS-moduler. Åpne `index.html` via e
 - Roller: barnet (blir med med avkrysning «Jeg er barnet») ser alt, men kan bare endre/slette egne avtaler.
   Håndheves også i databasen av `supabase/03-kalender.sql`.
 - Oppsett: kjør `03-kalender.sql` i SQL Editor, og deploy `kalender` (Via Editor, navn `kalender`, Verify JWT på). Ingen secrets.
+- Kalenderlenke (v0.7): Innstillinger → «Se avtalene i Outlook» lager en hemmelig kode (`settings/calendar.feedToken`).
+  Edge Function `supabase/functions/kalender-feed` gir avtalene + tømming som iCal på
+  `/functions/v1/kalender-feed/<kode>.ics`. Oppsett: kjør `04-kalender-feed.sql`, deploy `kalender-feed`, slå AV Verify JWT.
 
 ## Ikke med ennå
 - Bytte avdeling på varer man legger til selv

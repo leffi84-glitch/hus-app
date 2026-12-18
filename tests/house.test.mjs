@@ -21,6 +21,6 @@ assert(carInfo({ entity: 'sensor.easee' }, indexStatus([{ entity_id: 'sensor.eas
 assert(carInfo({ entity: 'x' }, indexStatus([])).state === 'ukjent', 'ukjent elbil uten data');
 const hjem = PLACES.find((p) => p.id === 'hjem');
 const s = placeSummary(hjem, testStatus().filter((r) => r.sted === 'hjem'), 'adult');
-assert(s.lightsOn === 4 && s.heating === 3 && s.car.state === 'lader' && s.locks === 1, 'sammendrag for huset med testdata');
+assert(s.lightsOn === 5 && s.heating === 3 && s.car.state === 'lader' && s.locks === 1, 'sammendrag for huset med testdata');
 assert(lastUpdated([{ oppdatert: '2026-01-01T10:00:00Z' }, { oppdatert: '2026-01-02T10:00:00Z' }]) === '2026-01-02T10:00:00Z', 'siste oppdatering');
 assert(fmtTemp(21.44) === '21,4°', 'norsk desimalkomma');

@@ -224,7 +224,7 @@ details.help ol { padding-left: 20px; margin: 6px 0; }
 .h-floor { background: #e6e3dc; outline: 1px solid #cfcbc2; }
 .h-floor.lit { background: radial-gradient(circle, #fff7cc 0%, #ffd95e 85%); box-shadow: 0 0 18px #ffd95e; }
 .h-floor.sel { outline: 3px solid var(--green); }
-.h-wall { background: rgba(250, 249, 246, .78); border: 1px solid rgba(120, 115, 105, .45); }
+.h-wall { background: rgba(214, 226, 210, .8); border: 1px solid rgba(110, 130, 105, .5); }
 .h-heater { background: #b9b6ae; border-radius: 2px; }
 .h-heater.on { background: #e8452c; box-shadow: 0 0 10px #ff6a3d; }
 .h-car { background: #3b5b86; border: 1px solid #2a4263; }
@@ -234,11 +234,16 @@ details.help ol { padding-left: 20px; margin: 6px 0; }
 .h-charger { background: #444; }
 .h-charger.lader { background: #2fbf6f; box-shadow: 0 0 10px #2fbf6f; }
 .h-charger.tilkoblet { background: #2f8fbf; }
-.house-world > .h-label { pointer-events: none; white-space: nowrap; font-size: .7rem; line-height: 1.15; text-align: center;
+.house-world > .h-label { pointer-events: none; white-space: nowrap; font-size: .64rem; line-height: 1.15; text-align: center;
   background: rgba(255, 255, 255, .92); border-radius: 6px; padding: 2px 6px; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); display: flex; gap: 4px; align-items: center; }
-.h-label b { font-size: .8rem; }
+.h-label b { font-size: .74rem; }
 .h-label i { font-style: normal; }
 .h-label.car.lader { background: #2f6f4f; color: #fff; }
 .house-sum { color: var(--text); }
 .house-detail { display: flex; flex-direction: column; gap: 2px; min-height: 2.4em; }
 .house-detail span b { font-size: inherit; }
+.h-paving { background: repeating-linear-gradient(90deg, #cfcdc7 0 6px, #c4c2bb 6px 7px), #cfcdc7; }
+.h-deck { background: repeating-linear-gradient(0deg, #c9a77c 0 4px, #b8946a 4px 5px); }
+.h-shed { background: #4a5259; border: 1px solid #353b40; }
+.h-shed.roof { background: radial-gradient(circle at 30% 40%, #e9d36a, #9fbf6a 45%, #e8c9d0 90%); }
+.h-label.quiet { background: rgba(255, 255, 255, .7); color: var(--muted); }

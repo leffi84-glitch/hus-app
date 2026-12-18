@@ -16,18 +16,24 @@ export function setupHouse(ctx) {
   const role = () => ctx.me()?.role || 'adult';
   const place = () => PLACES.find((p) => p.id === view.place) || PLACES[0];
 
-  function bounds(p) {
+  // fi = etasje: modellen tilpasses rommene i etasjen (+ elbilen på bakkeplan). Uten fi: alt, også hagen.
+  function bounds(p, fi) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     const add = (x, y, w, d) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + d); };
-    for (const f of p.floors) for (const r of f.rooms) add(r.x, r.y, r.w, r.d);
-    if (p.car) add(p.car.x, p.car.y, CAR.w + 1, CAR.d);
+    p.floors.forEach((f, i) => {
+      if (fi !== undefined && i !== fi) return;
+      for (const r of f.rooms) add(r.x, r.y, r.w, r.d);
+      if (fi === undefined) for (const o of f.outside || []) add(o.x, o.y, o.w, o.d);
+    });
+    if (p.car && !fi) add(p.car.x, p.car.y, CAR.w + 1, CAR.d);
     return { x0, y0, x1, y1 };
   }
 
   // Lager alle flatene. m = piksler per meter, (cx, cy) = midten av tegningen.
   function scene(p, rows, m) {
-    const b = bounds(p);
-    const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+    const fi = Math.min(view.floor[p.id] || 0, p.floors.length - 1);
+    const fit = bounds(p, fi), b = bounds(p);
+    const cx = (fit.x0 + fit.x1) / 2, cy = (fit.y0 + fit.y1) / 2;
     const X = (x) => ((x - cx) * m).toFixed(1), Y = (y) => ((y - cy) * m).toFixed(1), L = (v) => (v * m).toFixed(1);
     const at = (x, y, z) => `translate3d(${X(x)}px,${Y(y)}px,${L(z)}px)`;
     const box = (cls, x, y, w, d, extra = '') => `<div class="${cls}" ${extra} style="width:${L(w)}px;height:${L(d)}px;transform:${at(x, y, 0)}"></div>`;
@@ -37,12 +43,26 @@ export function setupHouse(ctx) {
     const label = (x, y, z, html, cls = '') => `<div class="h-label ${cls}" style="transform:${at(x, y, z)} rotateZ(calc(var(--rz) * -1)) rotateX(calc(var(--rx) * -1)) translate(-50%,-100%)">${html}</div>`;
 
     const find = indexStatus(rows);
-    const fi = Math.min(view.floor[p.id] || 0, p.floors.length - 1);
     const out = [];
     const pad = 0.8;
     out.push(`<div class="h-ground" style="width:${L(b.x1 - b.x0 + 2 * pad)}px;height:${L(b.y1 - b.y0 + 2 * pad)}px;transform:${at(b.x0 - pad, b.y0 - pad, 0)} translateZ(-1px)"></div>`);
 
+    // Utendørs (bare på bakkeplan): belegg, terrasse og bod.
+    if (fi === 0) for (const o of p.floors[0].outside || []) {
+      if (o.kind === 'shed') {
+        const top = box('h-shed roof', o.x, o.y, o.w, o.d);
+        out.push(top.replace('translate3d', `translateZ(${L(o.h)}px) translate3d`));
+        out.push(wallX('h-shed', o.x, o.y, o.w, o.h), wallX('h-shed', o.x, o.y + o.d, o.w, o.h), wallY('h-shed', o.x, o.y, o.d, o.h), wallY('h-shed', o.x + o.w, o.y, o.d, o.h));
+        if (o.name) out.push(label(o.x + o.w / 2, o.y + o.d / 2, o.h + 0.6, `<span>${esc(o.name)}</span>`, 'quiet'));
+      } else out.push(box(`h-${o.kind}`, o.x, o.y, o.w, o.d));
+    }
+
     for (const r of p.floors[fi].rooms) {
+      if (r.outdoor) {
+        out.push(box('h-deck', r.x, r.y, r.w, r.d));
+        if (r.name) out.push(label(r.x + r.w / 2, r.y + r.d / 2, 0.5, `<span>${esc(r.name)}</span>`, 'quiet'));
+        continue;
+      }
       const info = roomInfo(r, find, role());
       const sel = view.sel === r.id ? ' sel' : '';
       const data = `data-room="${esc(r.id)}"`;
@@ -63,7 +83,8 @@ export function setupHouse(ctx) {
         ...info.locks.map((l) => (l.locked === false ? '🔓' : l.locked ? '🔒' : '')),
       ].join('');
       const temp = info.temp !== null ? `<b>${fmtTemp(info.temp)}</b>` : '';
-      out.push(label(r.x + r.w / 2, r.y + r.d / 2, WALL + 1.2, `<span>${esc(r.name)}</span>${temp}${icons ? `<i>${icons}</i>` : ''}`));
+      // Merkelapp bare der det er noe å vise (temperatur, varme, lås) eller rommet er valgt, så det ikke blir rotete.
+      if (temp || icons || sel) out.push(label(r.x + r.w / 2, r.y + r.d / 2, WALL + 1.2, `<span>${esc(r.name)}</span>${temp}${icons ? `<i>${icons}</i>` : ''}`));
     }
 
     if (p.car && fi === 0) {
@@ -109,11 +130,11 @@ export function setupHouse(ctx) {
     const p = place();
     const { rows, test } = await getStatus(p.id);
     const width = Math.min(window.innerWidth, 720) - 28 - 24;
-    const b = bounds(p);
-    const diag = Math.hypot(b.x1 - b.x0 + 1.6, b.y1 - b.y0 + 1.6);
-    const m = (width * 1.12) / diag;
-    const height = Math.round(width * 0.72);
     const fi = Math.min(view.floor[p.id] || 0, p.floors.length - 1);
+    const b = bounds(p, fi);
+    const diag = Math.hypot(b.x1 - b.x0 + 1, b.y1 - b.y0 + 1);
+    const m = (width * 1.08) / diag;
+    const height = Math.round(width * 0.8);
     const upd = lastUpdated(rows);
     return `<div class="card home-card house-card">
       <div class="house-head">

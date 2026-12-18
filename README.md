@@ -51,6 +51,17 @@ Web-app (PWA) uten byggesteg: rene HTML/CSS/JS-moduler. Åpne `index.html` via e
 - Handlelista får merknaden 🧊 på varer som ser ut til å være i kjøleskapet (enkel navnematching i `logic.js`).
 - Oppsett: Edge Functions → Deploy a new function → Via Editor, navn `kjoleskap`, lim inn fila, Deploy. Bruker samme `ANTHROPIC_API_KEY`.
 
+## Kalender (v0.6)
+- Fanen Kalender: uke- og månedsvisning, barnets uker merket (🧒), egne avtaler med ansvarlig og gjentakelse.
+  Forsiden har et kalenderkort med de neste tre dagene og varsel dagen før tømming.
+- Egne avtaler: samling `calendar` (logikk i `js/calendar.js`, skjermer i `js/calendar-view.js`).
+- Felles Google-kalender vises (bare lesing) via den hemmelige iCal-adressen, og HIM-tømmekalenderen hentes for
+  adressen. Begge settes under Innstillinger → Kalender og hentes via Edge Function `supabase/functions/kalender`
+  (mellomlagres på telefonen, så det virker uten nett).
+- Roller: barnet (blir med med avkrysning «Jeg er barnet») ser alt, men kan bare endre/slette egne avtaler.
+  Håndheves også i databasen av `supabase/03-kalender.sql`.
+- Oppsett: kjør `03-kalender.sql` i SQL Editor, og deploy `kalender` (Via Editor, navn `kalender`, Verify JWT på). Ingen secrets.
+
 ## Ikke med ennå
 - Bytte avdeling på varer man legger til selv
 - Bildene fra kostholdsplanen, rester, favoritter, import av oppskrift fra nettside

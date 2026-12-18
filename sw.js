@@ -1,5 +1,5 @@
 // Mellomlagrer appen slik at den åpner og virker uten nett (f.eks. i butikken).
-const CACHE = 'husapp-v5';
+const CACHE = 'husapp-v6';
 const FILES = [
   './', './index.html', './css/style.css', './manifest.webmanifest', './icon.svg',
   './js/app.js', './js/data.js', './js/logic.js', './js/store.js', './js/cloud.js', './js/config.js', './js/import-kostholdsplan.js',
@@ -10,7 +10,7 @@ self.addEventListener('install', (e) => {
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== 'husapp-bilder').map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 

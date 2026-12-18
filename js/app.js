@@ -25,6 +25,7 @@ const state = {
   viewLevel: null,
   tplId: null,
   draft: null,
+  viewPersons: null,
   editLevel: null,
   recipeFilter: '',
 };
@@ -263,7 +264,8 @@ async function viewRecipe() {
   if (!r) { state.viewRecipeId = null; return viewRecipes(); }
   const hh = await household();
   const level = state.viewLevel || mainLevel(hh);
-  const ings = ingredientsFor(r, level);
+  const persons = state.viewPersons || presentMembers(hh, childHere(null, hh, state.wk)).length || 2;
+  const ings = ingredientsFor(r, level).map((i) => ({ ...i, amount: i.amount * persons }));
   const steps = String(r.steps || '').split('\n').filter((x) => x.trim());
   return `
     <article class="recipe-view">
@@ -273,7 +275,13 @@ async function viewRecipe() {
       <p class="muted small">${r.minutes ? r.minutes + ' min' : ''}${r.source === 'kostholdsplan' ? ' · fra kostholdsplanen' : ''}${r.edited && r.source ? ' (endret)' : ''}</p>
       ${r.intro ? `<p>${esc(r.intro)}</p>` : ''}
       ${r.variants ? `<div class="chips">${LEVELS.map((l) => `<button class="chip ${l === level ? 'on' : ''}" data-act="view-level" data-level="${l}">${levelLabel(l)}</button>`).join('')}</div>` : ''}
-      <h3>Ingredienser <span class="muted small">(1 porsjon${r.variants ? ', ' + levelLabel(level) : ''})</span></h3>
+      <div class="persons">
+        <span>Antall personer</span>
+        <button type="button" data-act="persons" data-delta="-1" aria-label="Færre" ${persons <= 1 ? 'disabled' : ''}>−</button>
+        <b>${persons}</b>
+        <button type="button" data-act="persons" data-delta="1" aria-label="Flere">+</button>
+      </div>
+      <h3>Ingredienser <span class="muted small">(${persons} ${persons === 1 ? 'person' : 'personer'}${r.variants ? ', ' + levelLabel(level) + ' per person' : ''})</span></h3>
       <ul class="ings">${ings.map((i) => `<li><span>${esc(i.name)}</span> <span class="muted">${esc(formatQty(i.amount, i.unit))} ${esc(i.unit)}</span>
         ${i.note ? `<div class="muted small">${esc(i.note)}</div>` : ''}</li>`).join('')}</ul>
       <h3>Slik gjør du</h3>
@@ -410,8 +418,9 @@ async function onClick(e) {
   if (act === 'clear-checked') { await db.removeWhere('shopping', (i) => i.checked); render(); }
   if (act === 'new-recipe') { state.editRecipeId = 'ny'; state.draft = null; render(); }
   if (act === 'edit-recipe') { state.editRecipeId = t.dataset.id; state.editLevel = state.viewLevel; render(); }
-  if (act === 'open-recipe') { state.viewRecipeId = t.dataset.id; state.viewLevel = null; render(); scrollTo(0, 0); }
+  if (act === 'open-recipe') { state.viewRecipeId = t.dataset.id; state.viewLevel = null; state.viewPersons = null; render(); scrollTo(0, 0); }
   if (act === 'edit-level') { state.editLevel = t.dataset.level; render(); }
+  if (act === 'persons') { state.viewPersons = Math.max(1, Math.min(20, (+$('.persons b').textContent) + +t.dataset.delta)); render(); }
   if (act === 'view-level') { state.viewLevel = t.dataset.level; render(); }
   if (act === 'meal-filter') { state.mealFilter = t.dataset.meal; render(); }
   if (act === 'fill-template') await fillFromTemplate(t);
@@ -594,15 +603,42 @@ async function importPlan(file) {
   const out = $('#kp-result');
   out.textContent = 'Leser fila …';
   try {
-    const { recipes, templates } = convert(extractData(await file.text()));
-    // Oppskrifter dere har endret selv beholdes som de er.
-    const edited = new Set((await db.list('recipes')).filter((r) => r.edited).map((r) => r.id));
+    const { recipes, templates, images } = convert(extractData(await file.text()));
+    const existing = Object.fromEntries((await db.list('recipes')).map((r) => [r.id, r]));
+    // Bildene lastes opp til husstandens private bildemappe (ett bilde kan deles av flere retter).
+    const photoPath = {};
+    if (api) {
+      const hhId = cachedHousehold().id;
+      const idx = [...new Set(recipes.map((r) => r.imageIndex).filter((i) => i != null && images[i]))];
+      let done = 0;
+      const queue = [...idx];
+      const worker = async () => {
+        for (let i; (i = queue.shift()) !== undefined;) {
+          const path = `${hhId}/kostholdsplan/bilde-${i}.jpg`;
+          try {
+            await api.uploadImage(path, await (await fetch(images[i])).blob());
+            photoPath[i] = path;
+          } catch (e) { console.warn('Bilde', i, e); }
+          out.textContent = `Laster opp bilder … ${++done} av ${idx.length}`;
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+    }
+    for (const r of recipes) {
+      if (photoPath[r.imageIndex] && !existing[r.id]?.photo) r.photo = photoPath[r.imageIndex];
+      delete r.imageIndex;
+    }
+    // Oppskrifter dere har endret selv beholdes som de er (men får bilde hvis de mangler det).
+    const edited = new Set(Object.values(existing).filter((r) => r.edited).map((r) => r.id));
     const fresh = recipes.filter((r) => !edited.has(r.id));
     await db.putMany('recipes', fresh);
+    const needPhoto = recipes.filter((r) => edited.has(r.id) && r.photo && !existing[r.id].photo);
+    for (const r of needPhoto) await db.put('recipes', { ...existing[r.id], photo: r.photo });
     await db.putMany('templates', templates);
     // Eksempeloppskriftene fra første versjon trengs ikke lenger.
     await db.removeWhere('recipes', (r) => r.id.startsWith('r-'));
-    out.textContent = `Ferdig: ${fresh.length} oppskrifter og ${templates.length} ukeplaner er lagt inn`
+    const nPhotos = Object.keys(photoPath).length;
+    out.textContent = `Ferdig: ${fresh.length} oppskrifter${nPhotos ? `, ${nPhotos} bilder` : ''} og ${templates.length} ukeplaner er lagt inn`
       + (edited.size ? ` (${recipes.length - fresh.length} som dere har endret ble beholdt).` : '.');
   } catch (e) {
     out.textContent = 'Klarte ikke å lese fila: ' + e.message;
@@ -611,15 +647,26 @@ async function importPlan(file) {
 
 // ---------- bilder ----------
 const photoCache = new Map();
+// Bildene lagres også i nettleserens cache, så de lastes ned én gang og vises uten nett.
+async function photoUrl(path) {
+  if (photoCache.has(path)) return photoCache.get(path);
+  const key = new Request(`/_bilder/${path}`);
+  let cache = null;
+  try { cache = await caches.open('husapp-bilder'); } catch {}
+  let blob = cache && await cache.match(key).then((r) => r?.blob());
+  if (!blob) {
+    blob = await api.downloadImage(path);
+    cache?.put(key, new Response(blob, { headers: { 'Content-Type': blob.type } })).catch(() => {});
+  }
+  const url = URL.createObjectURL(blob);
+  photoCache.set(path, url);
+  return url;
+}
 async function fillPhotos() {
   if (!api) return;
-  for (const img of document.querySelectorAll('img[data-photo]')) {
-    const path = img.dataset.photo;
-    try {
-      if (!photoCache.has(path)) photoCache.set(path, URL.createObjectURL(await api.downloadImage(path)));
-      img.src = photoCache.get(path);
-    } catch { img.remove(); }
-  }
+  await Promise.all([...document.querySelectorAll('img[data-photo]')].map(async (img) => {
+    try { img.src = await photoUrl(img.dataset.photo); } catch { img.remove(); }
+  }));
 }
 
 // Gjør bildet mindre før opplasting (maks 1280 px, JPEG), så det går raskt på mobil.

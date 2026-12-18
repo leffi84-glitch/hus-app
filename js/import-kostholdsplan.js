@@ -52,6 +52,7 @@ export function convert(db) {
     }
     return {
       id: KP_PREFIX + key, name: d.name, source: 'kostholdsplan',
+      imageIndex: d.img ?? null, // bildet ligger i db.images; lastes opp separat ved import
       mealTypes: d.types, servings: 1, minutes: base?.time ?? null,
       tags: [...new Set([...(d.cats || []).map((c) => c.toLowerCase()), VEG[d.veg]].filter(Boolean))],
       intro: base?.intro || '', steps: (base?.steps || []).join('\n'), tips: base?.tips || [],
@@ -70,5 +71,5 @@ export function convert(db) {
     return { id: `${KP_PREFIX}uke-${w.week}`, week: w.week, name: `Uke ${w.week}`, theme: w.theme || '', plans };
   });
 
-  return { recipes, templates, levels: db.levels };
+  return { recipes, templates, levels: db.levels, images: db.images || {} };
 }

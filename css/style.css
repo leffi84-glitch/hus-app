@@ -111,3 +111,8 @@ body.auth nav { display: none; }
 
 .scan { background: var(--green-l); border-color: var(--green-l); }
 .scan input[type=file] { background: #fff; }
+
+.persons { display: flex; align-items: center; gap: 12px; margin: 12px 0 4px; }
+.persons span { flex: 1; }
+.persons button { width: 44px; font-size: 1.3rem; padding: 0; }
+.persons b { min-width: 1.5em; text-align: center; font-size: 1.1rem; }

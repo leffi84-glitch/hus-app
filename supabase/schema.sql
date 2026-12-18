@@ -156,3 +156,8 @@ create policy "endre data" on public.items
     and (collection <> 'calendar' or public.is_adult(household_id) or data->>'createdBy' = auth.uid()::text)
   )
   with check (household_id in (select public.my_households()));
+
+-- ---------------------------------------------------------------------------
+-- Kalenderlenke (v0.7): se 04-kalender-feed.sql. Funksjonen «kalender-feed» leser med service-nøkkelen.
+grant usage on schema public to service_role;
+grant select on public.items to service_role;

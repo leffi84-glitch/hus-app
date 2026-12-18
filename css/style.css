@@ -207,3 +207,4 @@ table.month td { padding: 1px; }
 .pre { white-space: pre-wrap; }
 details.help summary { color: var(--green); cursor: pointer; padding: 4px 0; }
 details.help ol { padding-left: 20px; margin: 6px 0; }
+.feed-link { font-size: .8rem; font-family: ui-monospace, monospace; }

@@ -304,6 +304,30 @@ export function setupCalendar(ctx) {
         <p class="muted small">Adressen gir lesetilgang til kalenderen, så ikke del den med andre.</p>
       </details>
       <button class="wide" data-act="cal-refresh">Hent på nytt nå</button>
+    </section>
+    ${feedCard(s)}`;
+  }
+
+  // Lenke som Outlook/Google/iPhone kan abonnere på (Edge Function «kalender-feed»).
+  function feedCard(s) {
+    const api = ctx.api();
+    if (!api) return '';
+    const link = s.feedToken ? `${api.url}/functions/v1/kalender-feed/${s.feedToken}.ics` : '';
+    return `<section class="card">
+      <h3>Se avtalene i Outlook</h3>
+      <p class="muted small">Appens egne avtaler og tømmedagene som en kalender dere kan abonnere på i Outlook (eller Google/iPhone). Den oppdateres av seg selv, men Outlook henter nytt bare noen ganger i døgnet.</p>
+      ${link ? `<input class="feed-link" readonly value="${esc(link)}" aria-label="Kalenderlenke">
+        <button class="primary wide" data-act="cal-feed-copy">Kopier lenken</button>
+        <details class="help"><summary>Slik legger du den til i Outlook</summary>
+          <ol class="small">
+            <li>Åpne Outlook på nettet (outlook.office.com) og gå til Kalender.</li>
+            <li>Trykk «Legg til kalender» og velg «Abonner fra nettet» (Subscribe from web).</li>
+            <li>Lim inn lenken, gi den navnet «Hjemme» og trykk Importer.</li>
+          </ol>
+          <p class="muted small">Får du ikke lov, har jobben slått av kalenderabonnement. Lenken virker også i Google Kalender («Andre kalendere → + → Fra URL») og på iPhone.</p>
+        </details>
+        <button class="wide danger-soft" data-act="cal-feed-new">Lag ny lenke (den gamle slutter å virke)</button>`
+      : '<button class="primary wide" data-act="cal-feed-new">Lag kalenderlenke</button>'}
     </section>`;
   }
 
@@ -322,6 +346,16 @@ export function setupCalendar(ctx) {
     else if (act === 'cal-open') cal.edit = { id: t.dataset.id, date: t.dataset.date };
     else if (act === 'cal-cancel') cal.edit = null;
     else if (act === 'cal-refresh') { t.textContent = 'Henter …'; await refreshExternal(true); }
+    else if (act === 'cal-feed-new') {
+      const s = await settings();
+      if (s.feedToken && !t.dataset.armed) { t.dataset.armed = '1'; t.textContent = 'Trykk igjen for å lage ny lenke'; return true; }
+      await ctx.db().put('settings', { ...s, feedToken: crypto.randomUUID() });
+    } else if (act === 'cal-feed-copy') {
+      const inp = document.querySelector('.feed-link');
+      try { await navigator.clipboard.writeText(inp.value); t.textContent = '✓ Kopiert'; }
+      catch { inp.select(); t.textContent = 'Merk og kopier lenken over'; }
+      return true;
+    }
     else if (act === 'cal-del') {
       const ev = await ctx.db().get('calendar', t.dataset.id);
       if (!ev || !canEdit(ev, ctx.me())) return true;
@@ -330,7 +364,7 @@ export function setupCalendar(ctx) {
       await ctx.db().remove('calendar', ev.id); cal.edit = null;
     }
     // Fra forsidekortet: gå til Kalender-fanen (hashchange tegner siden på nytt).
-    if (location.hash !== '#kalender' && act !== 'cal-refresh') location.hash = 'kalender';
+    if (location.hash !== '#kalender' && !['cal-refresh', 'cal-feed-new'].includes(act)) location.hash = 'kalender';
     else ctx.render();
     if (['cal-new', 'cal-open', 'cal-cancel'].includes(act)) scrollTo(0, 0);
     return true;

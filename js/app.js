@@ -18,7 +18,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const catName = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.name]));
 
 const state = {
-  tab: location.hash.slice(1) || 'meny',
+  tab: location.hash.slice(1) || 'hjem',
   wk: isoWeek(new Date()),
   editRecipeId: null,
   viewRecipeId: null,
@@ -38,7 +38,7 @@ async function init() {
   document.addEventListener('change', onChange);
   document.addEventListener('submit', onSubmit);
   window.addEventListener('hashchange', () => {
-    const tab = location.hash.slice(1) || 'meny';
+    const tab = location.hash.slice(1) || 'hjem';
     if (tab !== state.tab) { state.editRecipeId = null; state.viewRecipeId = null; }
     state.tab = tab; render();
   });
@@ -147,9 +147,12 @@ async function recipesById() { return Object.fromEntries((await db.list('recipes
 // ---------- visning ----------
 async function render() {
   if (!db) return;
-  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === state.tab));
-  const view = { meny: viewMenu, liste: viewList, oppskrifter: viewRecipes, innstillinger: viewSettings }[state.tab] || viewMenu;
-  $('#main').innerHTML = await view();
+  // Hovedmenyen nederst. Handleliste og oppskrifter hører til Matplan.
+  const section = FOOD_TABS.some((t) => t.id === state.tab) ? 'meny' : state.tab;
+  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === section));
+  const view = { hjem: viewHome, meny: viewMenu, liste: viewList, oppskrifter: viewRecipes, innstillinger: viewSettings }[state.tab] || viewHome;
+  const html = await view();
+  $('#main').innerHTML = (section === 'meny' ? subNav() : '') + html;
   renderStatus();
   fillPhotos();
 }
@@ -162,7 +165,44 @@ function renderStatus() {
   $('#status').textContent = txt;
 }
 
+// ---------- forside ----------
+// Forsiden er en liste med kort. Nye funksjoner (strøm, kalender …) legger til egne kort her.
+async function viewHome() {
+  const cards = await Promise.all([dinnerCard(0), dinnerCard(1), shoppingCard()]);
+  return `<div class="home">${cards.join('')}</div>`;
+}
+
+async function dinnerCard(offset) {
+  const d = new Date(); d.setDate(d.getDate() + offset);
+  const ref = dayRef(d);
+  const week = await getWeek(ref.key);
+  const id = daySlots(week.days[ref.day.id]).DINNER?.recipeId;
+  const r = id && await db.get('recipes', id);
+  const label = offset === 0 ? 'Middag i dag' : `Middag i morgen, ${ref.day.name.toLowerCase()}`;
+  if (!r) {
+    return `<a class="card home-card empty" href="#meny"><span class="muted small">${label}</span>
+      <b>Ingen middag valgt</b><span class="link small">Velg i matplanen ›</span></a>`;
+  }
+  return `<div class="card home-card dinner" data-act="open-recipe" data-id="${esc(r.id)}" data-go="oppskrifter">
+      ${r.photo ? `<img data-photo="${esc(r.photo)}" alt="">` : ''}
+      <div><span class="muted small">${label}</span><b>${esc(r.name)}</b>
+      ${r.minutes ? `<span class="muted small">${r.minutes} min</span>` : ''}</div>
+    </div>`;
+}
+
+async function shoppingCard() {
+  const left = (await db.list('shopping')).filter((i) => !i.checked).length;
+  return `<a class="card home-card" href="#liste"><span class="muted small">Handleliste</span>
+    <b>${left ? `${left} ${left === 1 ? 'vare' : 'varer'} igjen` : 'Tom'}</b><span class="link small">Åpne ›</span></a>`;
+}
+
 // ---------- matplan ----------
+const FOOD_TABS = [
+  { id: 'meny', name: 'Plan' }, { id: 'liste', name: 'Handleliste' }, { id: 'oppskrifter', name: 'Oppskrifter' },
+];
+const subNav = () => `<nav class="subnav">${FOOD_TABS.map((t) =>
+  `<a href="#${t.id}" class="${state.tab === t.id ? 'on' : ''}">${t.name}</a>`).join('')}</nav>`;
+
 // De 7 dagene som vises: fra i dag (løpende) eller mandag–søndag i valgt uke.
 function planRefs() {
   const start = state.planMode === 'uke' ? mondayOf(state.wk) : new Date();
@@ -466,7 +506,11 @@ async function onClick(e) {
   if (act === 'clear-checked') { await db.removeWhere('shopping', (i) => i.checked); render(); }
   if (act === 'new-recipe') { state.editRecipeId = 'ny'; state.draft = null; render(); }
   if (act === 'edit-recipe') { state.editRecipeId = t.dataset.id; state.editLevel = state.viewLevel; render(); }
-  if (act === 'open-recipe') { state.viewRecipeId = t.dataset.id; state.viewLevel = null; state.viewPersons = null; render(); scrollTo(0, 0); }
+  if (act === 'open-recipe') {
+    state.viewRecipeId = t.dataset.id; state.viewLevel = null; state.viewPersons = null;
+    if (t.dataset.go && state.tab !== t.dataset.go) { state.tab = t.dataset.go; history.replaceState(null, '', '#' + t.dataset.go); }
+    render(); scrollTo(0, 0);
+  }
   if (act === 'edit-level') { state.editLevel = t.dataset.level; render(); }
   if (act === 'persons') { state.viewPersons = Math.max(1, Math.min(20, (+$('.persons b').textContent) + +t.dataset.delta)); render(); }
   if (act === 'view-level') { state.viewLevel = t.dataset.level; render(); }

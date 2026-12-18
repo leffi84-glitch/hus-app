@@ -2,7 +2,7 @@
   "name": "Hus-appen",
   "short_name": "Hus-appen",
   "lang": "nb",
-  "start_url": "./#meny",
+  "start_url": "./#hjem",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f6f5f2",

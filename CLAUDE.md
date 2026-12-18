@@ -7,7 +7,8 @@ Felles app for husstanden (to voksne + barn annenhver uke). Brukeren skriver nor
   Nye moduler (kalender, kvitteringer …) legges som nye samlinger i samme `items`-tabell.
 - Supabase-prosjektet gir ikke API-tilgang automatisk: nye tabeller/funksjoner trenger eksplisitte `grant` i `supabase/schema.sql`.
 - Når filer endres: bump `CACHE` i `sw.js`, ellers får telefonene gammel versjon fra cache.
-- Tester: `node tests/logic.test.mjs` og `node tests/sync.test.mjs`.
+- Tester: `node tests/logic.test.mjs`, `node tests/sync.test.mjs` og `node tests/calendar.test.mjs`.
 - Bilder: privat Storage-bøtte `bilder`, sti `<husstand-id>/...`. Bildelesing via Edge Function `les-oppskrift` (Anthropic-nøkkel som Supabase-secret, aldri i klienten).
 - Kjøleskap: samling `fridge`, dokument `state` (siste 10 bilder i `bilder/<husstand>/kjoleskap/`, innhold, forslag). Edge Function `kjoleskap` (mode `analyser`/`forslag`).
 - Kostholdsplanens oppskrifter er kjøpt innhold: aldri legg dem eller fila i repoet.
+- Kalender: samling `calendar` (egne avtaler, `createdBy` = bruker-id), innstillinger i `settings/calendar`. Google (iCal) og HIM hentes via Edge Function `kalender` og mellomlagres lokalt (`husapp:_kalender_ext`). Barnet (`members.role = 'child'`) kan bare endre egne avtaler (`03-kalender.sql`).

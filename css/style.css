@@ -168,3 +168,42 @@ label.file-btn.primary { background: var(--green); color: #fff; border-color: va
 .fridge-note { font-size: .85rem; color: #1d6fa5; margin: 2px 0 0 30px; }
 #scan-status button { min-height: 36px; margin-left: 6px; }
 .photo-edit > span { display: block; margin-top: 8px; }
+
+/* ---------- Kalender ---------- */
+.cal-list { list-style: none; padding: 0; margin: 4px 0 0; }
+.cal-item { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); }
+.cal-item:first-child { border-top: 0; }
+.cal-item .t { flex: 1; }
+.cal-item.own { cursor: pointer; }
+.cal-time { flex: none; min-width: 3.2em; color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.cal-item.him { color: var(--green); font-weight: 600; }
+.cal-item .who { flex: none; background: var(--green-l); color: var(--green); border-radius: 99px; padding: 1px 8px; font-size: .75rem; }
+.cal-item .src { flex: none; font-size: .7rem; font-weight: 700; color: #fff; background: #4285f4; border-radius: 4px; padding: 0 5px; }
+.cal-sub { margin: 2px 0 8px; text-align: center; }
+.kid-week { color: var(--green); font-weight: 600; }
+.cal-add { margin: 0 0 10px; }
+.cal-day .day-head { margin-bottom: 0; }
+.cal-home { gap: 6px; }
+.cal-home-head { display: flex; justify-content: space-between; text-decoration: none; color: inherit; }
+.cal-home-day .cal-item { padding: 3px 0; border: 0; }
+.waste-alert { background: var(--green-l); color: var(--green); border-radius: 8px; padding: 8px 10px; }
+table.month { width: 100%; border-collapse: collapse; table-layout: fixed; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+table.month th { font-size: .75rem; color: var(--muted); font-weight: 500; padding: 6px 0; }
+table.month th.wk { width: 2.4em; font-size: .7rem; }
+table.month tbody th.wk { color: var(--muted); }
+table.month tbody th.wk.kid { background: var(--green-l); color: var(--green); font-weight: 700; }
+table.month th.wk span { display: block; font-size: .7rem; }
+table.month td { padding: 1px; }
+.mday { width: 100%; min-height: 46px; padding: 4px 0; border: 0; border-radius: 8px; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.mday.today span:first-child { background: var(--green); color: #fff; border-radius: 99px; padding: 0 6px; }
+.mday.sel { background: var(--green-l); }
+.dots { display: flex; gap: 2px; height: 6px; }
+.dots i, .dot { display: inline-block; width: 6px; height: 6px; border-radius: 99px; background: #4285f4; }
+.dots i.w, .dot.w { background: var(--green); }
+.cal-legend { margin: 6px 2px 10px; }
+.cal-legend .dot { margin: 0 2px 0 6px; }
+.cal-form label, label.block { display: block; margin: 10px 0; }
+.cal-form h2, .cal-read h2 { margin: 0 0 6px; }
+.pre { white-space: pre-wrap; }
+details.help summary { color: var(--green); cursor: pointer; padding: 4px 0; }
+details.help ol { padding-left: 20px; margin: 6px 0; }

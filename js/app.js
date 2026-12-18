@@ -8,8 +8,9 @@ import {
   dayRef, RATINGS, suggest, fitsMeal, fridgeMatch,
 } from './logic.js';
 import { extractData, convert } from './import-kostholdsplan.js';
+import { setupCalendar } from './calendar-view.js';
 
-const COLS = ['recipes', 'weeks', 'shopping', 'settings', 'templates', 'fridge'];
+const COLS = ['recipes', 'weeks', 'shopping', 'settings', 'templates', 'fridge', 'calendar'];
 const HH_KEY = 'husapp:_household';
 let db = null;   // LocalAdapter eller SyncAdapter
 let api = null;  // CloudApi når Supabase er satt opp
@@ -33,6 +34,14 @@ const state = {
   editLevel: null,
   recipeFilter: '',
 };
+
+// Hvem er logget inn på denne telefonen? Rollen (voksen/barn) hentes fra databasen ved oppstart.
+function me() {
+  if (!api?.user) return null;
+  const hh = cachedHousehold() || {};
+  return { userId: api.user.id, role: hh.role || 'adult', name: (api.user.email || '').split('@')[0] };
+}
+const calendar = setupCalendar({ db: () => db, api: () => api, me, household, getWeek, esc, render: () => render(), toast: (m) => toast(m) });
 
 // ---------- oppstart ----------
 async function init() {
@@ -92,7 +101,16 @@ async function startCloud(hh, mode) {
   }
   document.body.classList.remove('auth');
   db.sync();
+  loadRole(hh);
   render();
+}
+
+async function loadRole(hh) {
+  try {
+    const [m] = await api.rest(`members?select=role&household_id=eq.${hh.id}&user_id=eq.${api.user.id}`);
+    const cur = cachedHousehold();
+    if (m && cur?.id === hh.id && cur.role !== m.role) { localStorage.setItem(HH_KEY, JSON.stringify({ ...cur, role: m.role })); render(); }
+  } catch {}
 }
 
 // ---------- innlogging ----------
@@ -123,6 +141,7 @@ async function showHouseholdSetup(msg = '') {
       <p class="muted small">Den første av dere oppretter husstanden. Den andre blir med ved å skrive inn koden som vises under Innstillinger.</p>
       <form id="join-form">
         <label>Har du fått en kode? <input name="code" maxlength="6" autocapitalize="characters" placeholder="F.eks. A1B2C3" required></label>
+        <label class="radio"><input type="checkbox" name="child"> Jeg er barnet i husstanden (ser alt, men kan bare endre egne ting)</label>
         <button class="primary wide">Bli med</button>
       </form>
       <hr>
@@ -152,7 +171,7 @@ async function render() {
   // Hovedmenyen nederst. Handleliste og oppskrifter hører til Matplan.
   const section = FOOD_TABS.some((t) => t.id === state.tab) ? 'meny' : state.tab;
   document.querySelectorAll('nav a, .gear').forEach((a) => a.classList.toggle('active', a.dataset.tab === section));
-  const view = { hjem: viewHome, meny: viewMenu, liste: viewList, oppskrifter: viewRecipes, kjoleskap: viewFridge, innstillinger: viewSettings }[state.tab] || viewHome;
+  const view = { hjem: viewHome, meny: viewMenu, liste: viewList, oppskrifter: viewRecipes, kjoleskap: viewFridge, kalender: calendar.view, innstillinger: viewSettings }[state.tab] || viewHome;
   const html = await view();
   $('#main').innerHTML = (section === 'meny' ? subNav() : '') + html;
   renderStatus();
@@ -170,7 +189,7 @@ function renderStatus() {
 // ---------- forside ----------
 // Forsiden er en liste med kort. Nye funksjoner (strøm, kalender …) legger til egne kort her.
 async function viewHome() {
-  const cards = await Promise.all([dinnerCard(0), dinnerCard(1), shoppingCard()]);
+  const cards = await Promise.all([calendar.homeCard(), dinnerCard(0), dinnerCard(1), shoppingCard()]);
   return `<div class="home">${cards.join('')}</div>`;
 }
 
@@ -607,6 +626,7 @@ async function viewSettings() {
       <input type="file" id="kp-file" accept=".html,text/html">
       <p class="small" id="kp-result" role="status"></p>
     </section>
+    ${await calendar.settingsCard()}
     ${api ? cloudSettings() : `<section class="card">
       <h3>Om appen</h3>
       <p class="muted small">Versjon 0.2. Dataene ligger bare på denne enheten.</p>
@@ -631,6 +651,7 @@ function cloudSettings() {
 async function onClick(e) {
   const t = e.target.closest('[data-act]');
   if (!t) return;
+  if (await calendar.onClick(t)) return;
   const act = t.dataset.act;
   if (act === 'signup') return doAuth(t.closest('form'), true);
   if (act === 'logout') {
@@ -683,6 +704,7 @@ async function onClick(e) {
 
 async function onChange(e) {
   const t = e.target;
+  if (await calendar.onChange(t)) return;
   if (t.dataset.day) {
     const week = await getWeek(t.dataset.week);
     const slots = { ...daySlots(week.days[t.dataset.day]) };
@@ -755,11 +777,12 @@ async function doAuth(form, signup) {
 async function onSubmit(e) {
   e.preventDefault();
   const form = e.target;
+  if (await calendar.onSubmit(form)) return;
   if (form.id === 'login-form') return doAuth(form, false);
   if (form.id === 'join-form' || form.id === 'create-form') {
     const err = $('.auth-card .error');
     try {
-      if (form.id === 'join-form') await startCloud(await api.joinHousehold(form.elements.code.value), 'join');
+      if (form.id === 'join-form') await startCloud(await api.joinHousehold(form.elements.code.value, form.elements.child.checked ? 'child' : 'adult'), 'join');
       else await startCloud(await api.createHousehold(form.elements.name.value), 'create');
     } catch (e2) { err.textContent = e2.message; }
     return;

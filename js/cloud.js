@@ -110,9 +110,22 @@ export class CloudApi {
     return j;
   }
 
+  // Kalender: Google-kalender (mode «ics») og HIM-tømming (mode «him»). Edge Function «kalender».
+  async calendar(body) {
+    const res = await fetch(`${this.url}/functions/v1/kalender`, {
+      method: 'POST', body: JSON.stringify(body),
+      headers: { apikey: this.key, Authorization: `Bearer ${await this._token()}`, 'Content-Type': 'application/json' },
+    }).catch(() => { throw new Error(navigator.onLine === false ? norskFeil('failed to fetch')
+      : 'Fikk ikke svar fra funksjonen «kalender». Sjekk at den er lagt inn (deployet) i Supabase under Edge Functions.'); });
+    const j = await res.json().catch(() => ({}));
+    if (res.status === 404) throw new Error('Funksjonen «kalender» mangler i Supabase (se oppsettet i README).');
+    if (!res.ok || j.error) throw new Error(j.error || `Feil ${res.status}`);
+    return j;
+  }
+
   async myHouseholds() { return this.rest('households?select=id,name,invite_code'); }
   async createHousehold(name) { return this.rest('rpc/create_household', { method: 'POST', body: { p_name: name } }); }
-  async joinHousehold(code) { return this.rest('rpc/join_household', { method: 'POST', body: { p_code: code } }); }
+  async joinHousehold(code, role = 'adult') { return this.rest('rpc/join_household', { method: 'POST', body: { p_code: code, p_role: role } }); }
 }
 
 function norskFeil(msg) {

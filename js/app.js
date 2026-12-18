@@ -9,6 +9,7 @@ import {
 } from './logic.js';
 import { extractData, convert } from './import-kostholdsplan.js';
 import { setupCalendar } from './calendar-view.js';
+import { setupHouse } from './house-view.js';
 
 const COLS = ['recipes', 'weeks', 'shopping', 'settings', 'templates', 'fridge', 'calendar'];
 const HH_KEY = 'husapp:_household';
@@ -41,6 +42,7 @@ function me() {
   const hh = cachedHousehold() || {};
   return { userId: api.user.id, role: hh.role || 'adult', name: (api.user.email || '').split('@')[0] };
 }
+const house = setupHouse({ me, esc, render: () => render() });
 const calendar = setupCalendar({ db: () => db, api: () => api, me, household, getWeek, esc, render: () => render(), toast: (m) => toast(m) });
 
 // ---------- oppstart ----------
@@ -189,7 +191,7 @@ function renderStatus() {
 // ---------- forside ----------
 // Forsiden er en liste med kort. Nye funksjoner (strøm, kalender …) legger til egne kort her.
 async function viewHome() {
-  const cards = await Promise.all([calendar.homeCard(), dinnerCard(0), dinnerCard(1), shoppingCard()]);
+  const cards = await Promise.all([house.homeCard(), calendar.homeCard(), dinnerCard(0), dinnerCard(1), shoppingCard()]);
   return `<div class="home">${cards.join('')}</div>`;
 }
 

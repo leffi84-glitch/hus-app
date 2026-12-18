@@ -208,3 +208,37 @@ table.month td { padding: 1px; }
 details.help summary { color: var(--green); cursor: pointer; padding: 4px 0; }
 details.help ol { padding-left: 20px; margin: 6px 0; }
 .feed-link { font-size: .8rem; font-family: ui-monospace, monospace; }
+
+/* ---------- 3D-modell av huset (forsiden) ---------- */
+.house-card { gap: 8px; cursor: default; }
+.house-head { display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; }
+.seg button { min-height: 32px; white-space: nowrap; border: 0; border-radius: 0; padding: 0 12px; font-size: .85rem; background: #fff; color: var(--muted); }
+.seg button.on { background: var(--green); color: #fff; }
+.house-scene { position: relative; overflow: hidden; perspective: 900px; touch-action: pan-y; user-select: none; -webkit-user-select: none;
+  background: linear-gradient(#dfe9f2, #f4f3ef); border-radius: 10px; cursor: grab; }
+.house-world { position: absolute; left: 50%; top: 52%; width: 0; height: 0; transform-style: preserve-3d;
+  transform: rotateX(var(--rx)) rotateZ(var(--rz)); }
+.house-world > div { position: absolute; left: 0; top: 0; transform-origin: 0 0; transform-style: preserve-3d; backface-visibility: visible; }
+.h-ground { background: #c9d8c0; border-radius: 6px; }
+.h-floor { background: #e6e3dc; outline: 1px solid #cfcbc2; }
+.h-floor.lit { background: radial-gradient(circle, #fff7cc 0%, #ffd95e 85%); box-shadow: 0 0 18px #ffd95e; }
+.h-floor.sel { outline: 3px solid var(--green); }
+.h-wall { background: rgba(250, 249, 246, .78); border: 1px solid rgba(120, 115, 105, .45); }
+.h-heater { background: #b9b6ae; border-radius: 2px; }
+.h-heater.on { background: #e8452c; box-shadow: 0 0 10px #ff6a3d; }
+.h-car { background: #3b5b86; border: 1px solid #2a4263; }
+.h-car.top { background: #4d73a6; border-radius: 30% / 12%; }
+.h-car.lader { background: #2f6f4f; border-color: #235339; }
+.h-car.lader.top { background: #3f8f66; }
+.h-charger { background: #444; }
+.h-charger.lader { background: #2fbf6f; box-shadow: 0 0 10px #2fbf6f; }
+.h-charger.tilkoblet { background: #2f8fbf; }
+.house-world > .h-label { pointer-events: none; white-space: nowrap; font-size: .7rem; line-height: 1.15; text-align: center;
+  background: rgba(255, 255, 255, .92); border-radius: 6px; padding: 2px 6px; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); display: flex; gap: 4px; align-items: center; }
+.h-label b { font-size: .8rem; }
+.h-label i { font-style: normal; }
+.h-label.car.lader { background: #2f6f4f; color: #fff; }
+.house-sum { color: var(--text); }
+.house-detail { display: flex; flex-direction: column; gap: 2px; min-height: 2.4em; }
+.house-detail span b { font-size: inherit; }

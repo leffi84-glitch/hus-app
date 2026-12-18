@@ -80,3 +80,22 @@ body.auth nav { display: none; }
 .auth-card hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
 .error { color: var(--red); min-height: 1.2em; font-size: .9rem; }
 .code { font-family: ui-monospace, monospace; font-size: 1.2rem; letter-spacing: .1em; }
+
+.meal { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 4px 8px; margin-top: 6px; }
+.meal-name { font-size: .85rem; color: var(--muted); }
+.meal select { min-height: 40px; padding: 6px 8px; }
+.meal .portions { grid-column: 2; display: flex; align-items: center; gap: 8px; margin: 0; }
+.fill { margin-top: 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.chip { min-height: 36px; border-radius: 99px; padding: 0 12px; font-size: .9rem; }
+.chip.on { background: var(--green); color: #fff; border-color: var(--green); }
+.recipe-view h2 { margin: 8px 0 2px; }
+.recipe-view h3 { margin: 18px 0 6px; font-size: 1rem; }
+.ings { list-style: none; padding: 0; margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.ings li { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.ings li:last-child { border-bottom: 0; }
+.steps { padding-left: 22px; }
+.steps li { margin-bottom: 8px; }
+.member select { width: auto; min-width: 110px; }
+.member { flex-wrap: wrap; }
+.member > input { flex: 1 1 120px; }

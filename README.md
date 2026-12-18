@@ -1,4 +1,4 @@
-# Hus-appen – ukesmeny og handleliste (v0.2)
+# Hus-appen – ukesmeny og handleliste (v0.3)
 
 Web-app (PWA) uten byggesteg: rene HTML/CSS/JS-moduler. Åpne `index.html` via en webserver
 (f.eks. `python3 -m http.server` i denne mappa) og legg den på hjemskjermen.
@@ -13,11 +13,15 @@ Web-app (PWA) uten byggesteg: rene HTML/CSS/JS-moduler. Åpne `index.html` via e
 - `js/config.js` – Supabase-URL og publishable key. Tomme = kun lokal modus.
 - `supabase/schema.sql` – tabeller og tilgangsregler. Kjøres i SQL Editor.
 - `tests/` – `node tests/logic.test.mjs` og `node tests/sync.test.mjs`
+- `js/import-kostholdsplan.js` – leser en opplastet Kostholdsplan.html (oppskrifter i tre kalorinivåer + 13 ukeplaner).
+  Innholdet lagres bare i husstandens database, aldri i repoet.
 - `js/app.js` – skjermene: Meny, Handleliste, Oppskrifter, Innstillinger
 - `sw.js` – offline-cache
 
 ## Antagelser (kan endres)
-- Barnet (11 år) regnes som én voksenporsjon. Kan justeres under Innstillinger.
+- Kalorinivå: voksne 2250 kcal, barnet 1750 kcal. Kan justeres under Innstillinger.
+- Alle fire måltider (frokost, lunsj, middag, mellommåltid) planlegges som standard.
+- Vann, salt og pepper tas ikke med på handlelista.
 - Avdelingsrekkefølge følger en typisk norsk butikk (frukt/grønt først, frys til slutt).
 - Stk/pose/boks rundes opp til hele, gram rundes til pene tall.
 - Startoppskriftene er eksempler.
@@ -35,4 +39,4 @@ Web-app (PWA) uten byggesteg: rene HTML/CSS/JS-moduler. Åpne `index.html` via e
 
 ## Ikke med ennå
 - Bytte avdeling på varer man legger til selv
-- Frokost/lunsj, rester, favoritter, import av oppskrift fra nettside
+- Bilder til oppskriftene, rester, favoritter, import av oppskrift fra nettside

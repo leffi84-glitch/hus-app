@@ -3,11 +3,12 @@ import { LocalAdapter, newId } from './store.js';
 import { CloudApi, SyncAdapter } from './cloud.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import {
-  DAYS, isoWeek, weekKey, shiftWeek, mondayOf, childHere, portionsFor,
-  buildFromWeek, sortByCategory, formatAmount,
+  DAYS, MEALS, LEVELS, levelLabel, isoWeek, weekKey, shiftWeek, mondayOf, childHere, presentMembers,
+  daySlots, ingredientsFor, buildFromWeek, sortByCategory, formatAmount, formatQty,
 } from './logic.js';
+import { extractData, convert } from './import-kostholdsplan.js';
 
-const COLS = ['recipes', 'weeks', 'shopping', 'settings'];
+const COLS = ['recipes', 'weeks', 'shopping', 'settings', 'templates'];
 const HH_KEY = 'husapp:_household';
 let db = null;   // LocalAdapter eller SyncAdapter
 let api = null;  // CloudApi når Supabase er satt opp
@@ -19,6 +20,10 @@ const state = {
   tab: location.hash.slice(1) || 'meny',
   wk: isoWeek(new Date()),
   editRecipeId: null,
+  viewRecipeId: null,
+  mealFilter: '',
+  viewLevel: null,
+  tplId: null,
   recipeFilter: '',
 };
 
@@ -111,7 +116,15 @@ async function showHouseholdSetup(msg = '') {
     </section>`;
 }
 
-async function household() { return db.get('settings', 'household'); }
+// Husstanden, med standardverdier for felt som kom til i senere versjoner.
+// ANTAGELSE: voksne 2250 kcal, barnet 1750 kcal, til brukeren sier noe annet.
+async function household() {
+  const hh = await db.get('settings', 'household');
+  hh.meals ??= MEALS.map((m) => m.id);
+  for (const m of hh.members) if (m.level === undefined) m.level = m.role === 'child' ? 'KCAL_1750' : 'KCAL_2250';
+  return hh;
+}
+const mainLevel = (hh) => hh.members.find((m) => m.role === 'adult')?.level || 'KCAL_2250';
 async function recipesById() { return Object.fromEntries((await db.list('recipes')).map((r) => [r.id, r])); }
 
 // ---------- visning ----------
@@ -136,21 +149,31 @@ async function viewMenu() {
   const key = weekKey(state.wk);
   const week = (await db.get('weeks', key)) || { id: key, days: {} };
   const recipes = await recipesById();
+  const templates = (await db.list('templates')).sort((a, b) => a.week - b.week);
   const kid = childHere(week, hh, state.wk);
-  const portions = portionsFor(hh, kid);
+  const people = presentMembers(hh, kid);
   const monday = mondayOf(state.wk);
-  const opts = Object.values(recipes).sort((a, b) => a.name.localeCompare(b.name, 'nb'));
+  const all = Object.values(recipes).sort((a, b) => a.name.localeCompare(b.name, 'nb'));
+  const meals = MEALS.filter((m) => hh.meals.includes(m.id));
+  const optsFor = (meal, selected) => all.filter((r) => r.id === selected
+    || (r.mealTypes ? r.mealTypes.includes(meal) : meal === 'DINNER'));
 
   const days = DAYS.map((d, i) => {
     const date = new Date(monday); date.setDate(monday.getDate() + i);
-    const slot = week.days[d.id] || {};
+    const slots = daySlots(week.days[d.id]);
     return `<li class="day">
       <div class="day-head"><b>${d.name}</b> <span class="muted">${date.getDate()}.${date.getMonth() + 1}.</span></div>
-      <select data-day="${d.id}" aria-label="Middag ${d.name}">
-        <option value="">– ingen middag valgt –</option>
-        ${opts.map((r) => `<option value="${r.id}" ${slot.recipeId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}
-      </select>
-      ${slot.recipeId ? `<label class="small">Porsjoner <input type="number" min="1" max="20" inputmode="numeric" data-portions="${d.id}" value="${slot.portions ?? ''}" placeholder="${portions}"></label>` : ''}
+      ${meals.map((m) => {
+        const slot = slots[m.id] || {};
+        return `<div class="meal">
+          <span class="meal-name">${m.name}</span>
+          <select data-day="${d.id}" data-meal="${m.id}" aria-label="${m.name} ${d.name}">
+            <option value="">–</option>
+            ${optsFor(m.id, slot.recipeId).map((r) => `<option value="${esc(r.id)}" ${slot.recipeId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}
+          </select>
+          ${slot.recipeId && m.id === 'DINNER' ? `<label class="small portions">Porsjoner <input type="number" min="1" max="20" inputmode="numeric" data-portions="${d.id}" value="${slot.portions ?? ''}" placeholder="${people.length}"></label>` : ''}
+        </div>`;
+      }).join('')}
     </li>`;
   }).join('');
 
@@ -162,9 +185,15 @@ async function viewMenu() {
     </div>
     <label class="toggle card">
       <input type="checkbox" data-act="child" ${kid ? 'checked' : ''}>
-      <span>Barnet er her denne uka <span class="muted">(${portions} porsjoner)</span></span>
+      <span>Barnet er her denne uka <span class="muted">(${people.length} personer)</span></span>
     </label>
     ${hh.childWeekParity ? '' : '<p class="hint">Tips: sett hvilke uker barnet er her under Innstillinger, så fylles dette ut automatisk.</p>'}
+    ${templates.length ? `<div class="add-row fill">
+      <select id="tpl" aria-label="Ukeplan fra kostholdsplanen">
+        ${templates.map((t, i) => `<option value="${esc(t.id)}" ${(state.tplId ? state.tplId === t.id : i === (state.wk.week - 1) % templates.length) ? 'selected' : ''}>Kostholdsplan ${esc(t.name)}${t.theme ? ' – ' + esc(t.theme) : ''}</option>`).join('')}
+      </select>
+      <button data-act="fill-template">Fyll uka</button>
+    </div>` : ''}
     <ul class="days">${days}</ul>
     <button class="primary wide" data-act="to-list">Legg ukas ingredienser i handlelista</button>`;
 }
@@ -197,21 +226,52 @@ async function viewList() {
 
 async function viewRecipes() {
   if (state.editRecipeId) return viewRecipeEdit();
+  if (state.viewRecipeId) return viewRecipe();
   const f = state.recipeFilter.toLowerCase();
+  const mf = state.mealFilter;
   const list = (await db.list('recipes'))
     .filter((r) => !f || r.name.toLowerCase().includes(f) || (r.tags || []).some((t) => t.includes(f)))
+    .filter((r) => !mf || (r.mealTypes ? r.mealTypes.includes(mf) : mf === 'DINNER'))
     .sort((a, b) => a.name.localeCompare(b.name, 'nb'));
+  const mealNames = Object.fromEntries(MEALS.map((m) => [m.id, m.name]));
   return `
     <div class="add-row">
       <input type="search" data-act="filter" placeholder="Søk i oppskrifter" value="${esc(state.recipeFilter)}">
       <button class="primary" data-act="new-recipe">Ny</button>
     </div>
+    <div class="chips">
+      ${[{ id: '', name: 'Alle' }, ...MEALS].map((m) => `<button class="chip ${mf === m.id ? 'on' : ''}" data-act="meal-filter" data-meal="${m.id}">${m.name}</button>`).join('')}
+    </div>
     <ul class="recipes">${list.map((r) => `
-      <li class="card recipe" data-act="edit-recipe" data-id="${r.id}">
+      <li class="card recipe" data-act="open-recipe" data-id="${esc(r.id)}">
         <b>${esc(r.name)}</b>
-        <div class="muted small">${r.minutes ? r.minutes + ' min · ' : ''}${r.servings} porsjoner · ${r.ingredients.length} ingredienser</div>
+        <div class="muted small">${r.minutes ? r.minutes + ' min · ' : ''}${r.mealTypes ? r.mealTypes.map((m) => mealNames[m]).join(', ') : r.servings + ' porsjoner'}</div>
         ${(r.tags || []).length ? `<div class="tags">${r.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
-      </li>`).join('')}</ul>`;
+      </li>`).join('') || '<p class="hint">Ingen oppskrifter funnet.</p>'}</ul>`;
+}
+
+async function viewRecipe() {
+  const r = await db.get('recipes', state.viewRecipeId);
+  if (!r) { state.viewRecipeId = null; return viewRecipes(); }
+  const hh = await household();
+  const level = state.viewLevel || mainLevel(hh);
+  const ings = ingredientsFor(r, level);
+  const steps = String(r.steps || '').split('\n').filter((x) => x.trim());
+  return `
+    <article class="recipe-view">
+      <button type="button" class="link" data-act="back">‹ Tilbake</button>
+      <h2>${esc(r.name)}</h2>
+      <p class="muted small">${r.minutes ? r.minutes + ' min' : ''}</p>
+      ${r.intro ? `<p>${esc(r.intro)}</p>` : ''}
+      ${r.variants ? `<div class="chips">${LEVELS.map((l) => `<button class="chip ${l === level ? 'on' : ''}" data-act="view-level" data-level="${l}">${levelLabel(l)}</button>`).join('')}</div>` : ''}
+      <h3>Ingredienser <span class="muted small">(1 porsjon${r.variants ? ', ' + levelLabel(level) : ''})</span></h3>
+      <ul class="ings">${ings.map((i) => `<li><span>${esc(i.name)}</span> <span class="muted">${esc(formatQty(i.amount, i.unit))} ${esc(i.unit)}</span>
+        ${i.note ? `<div class="muted small">${esc(i.note)}</div>` : ''}</li>`).join('')}</ul>
+      <h3>Slik gjør du</h3>
+      <ol class="steps">${steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
+      ${(r.tips || []).length ? `<h3>Tips</h3>${r.tips.map((t) => `<p class="small">${esc(t)}</p>`).join('')}` : ''}
+      ${r.variants ? '' : `<button class="wide" data-act="edit-recipe" data-id="${esc(r.id)}">Rediger</button>`}
+    </article>`;
 }
 
 function ingredientRow(i = {}) {
@@ -260,12 +320,24 @@ async function viewSettings() {
     </section>
     <section class="card">
       <h3>Husstanden</h3>
-      <p class="muted small">Porsjonsfaktor 1 = en voksenporsjon.</p>
+      <p class="muted small">Kalorinivået bestemmer mengdene i oppskriftene fra kostholdsplanen. Porsjon brukes for vanlige oppskrifter (1 = en voksenporsjon).</p>
       ${hh.members.map((m, i) => `<div class="member">
         <input data-member="${i}" data-field="name" value="${esc(m.name)}" aria-label="Navn">
+        <select data-member="${i}" data-field="level" aria-label="Kalorinivå">
+          ${LEVELS.map((l) => `<option value="${l}" ${m.level === l ? 'selected' : ''}>${levelLabel(l)}</option>`).join('')}
+        </select>
         <label class="small">Porsjon <input type="number" step="0.25" min="0" data-member="${i}" data-field="portion" value="${m.portion}"></label>
-        <span class="muted small">${m.role === 'child' ? 'barn' : 'voksen'}</span>
       </div>`).join('')}
+    </section>
+    <section class="card">
+      <h3>Måltider i ukesmenyen</h3>
+      ${MEALS.map((m) => `<label class="radio"><input type="checkbox" data-mealtoggle="${m.id}" ${hh.meals.includes(m.id) ? 'checked' : ''}> ${m.name}</label>`).join('')}
+    </section>
+    <section class="card">
+      <h3>Kostholdsplan</h3>
+      <p class="muted small">Last opp Kostholdsplan.html for å hente inn oppskriftene og de 13 ukeplanene. De lagres bare i husstandens database, ikke i koden. Du kan laste opp på nytt senere; da oppdateres oppskriftene.</p>
+      <input type="file" id="kp-file" accept=".html,text/html">
+      <p class="small" id="kp-result" role="status"></p>
     </section>
     ${api ? cloudSettings() : `<section class="card">
       <h3>Om appen</h3>
@@ -303,7 +375,15 @@ async function onClick(e) {
   if (act === 'clear-checked') { await db.removeWhere('shopping', (i) => i.checked); render(); }
   if (act === 'new-recipe') { state.editRecipeId = 'ny'; render(); }
   if (act === 'edit-recipe') { state.editRecipeId = t.dataset.id; render(); }
-  if (act === 'back') { state.editRecipeId = null; render(); }
+  if (act === 'open-recipe') { state.viewRecipeId = t.dataset.id; state.viewLevel = null; render(); scrollTo(0, 0); }
+  if (act === 'view-level') { state.viewLevel = t.dataset.level; render(); }
+  if (act === 'meal-filter') { state.mealFilter = t.dataset.meal; render(); }
+  if (act === 'fill-template') await fillFromTemplate(t);
+  if (act === 'back') {
+    if (state.editRecipeId && state.viewRecipeId && state.editRecipeId !== 'ny') state.editRecipeId = null;
+    else { state.editRecipeId = null; state.viewRecipeId = null; }
+    render();
+  }
   if (act === 'add-ing') $('#ings').insertAdjacentHTML('beforeend', ingredientRow());
   if (act === 'del-ing') t.closest('.ing-row').remove();
   if (act === 'del-recipe') {
@@ -317,13 +397,25 @@ async function onChange(e) {
   const t = e.target;
   if (t.dataset.day) {
     const week = await currentWeek();
-    week.days[t.dataset.day] = t.value ? { recipeId: t.value } : undefined;
+    const slots = { ...daySlots(week.days[t.dataset.day]) };
+    if (t.value) slots[t.dataset.meal] = { recipeId: t.value }; else delete slots[t.dataset.meal];
+    week.days[t.dataset.day] = slots;
     await db.put('weeks', week); render();
   } else if (t.dataset.portions) {
     const week = await currentWeek();
-    const slot = week.days[t.dataset.portions];
-    if (slot) slot.portions = t.value ? +t.value : undefined;
+    const slots = { ...daySlots(week.days[t.dataset.portions]) };
+    if (slots.DINNER) slots.DINNER.portions = t.value ? +t.value : undefined;
+    week.days[t.dataset.portions] = slots;
     await db.put('weeks', week);
+  } else if (t.dataset.mealtoggle) {
+    const hh = await household();
+    const on = new Set(hh.meals);
+    t.checked ? on.add(t.dataset.mealtoggle) : on.delete(t.dataset.mealtoggle);
+    await db.put('settings', { ...hh, meals: MEALS.map((m) => m.id).filter((id) => on.has(id)) });
+  } else if (t.id === 'tpl') {
+    state.tplId = t.value;
+  } else if (t.id === 'kp-file' && t.files[0]) {
+    await importPlan(t.files[0]);
   } else if (t.dataset.act === 'child') {
     const week = await currentWeek();
     week.childHere = t.checked;
@@ -337,7 +429,7 @@ async function onChange(e) {
   } else if (t.dataset.member) {
     const hh = await household();
     const m = hh.members[+t.dataset.member];
-    m[t.dataset.field] = t.dataset.field === 'portion' ? +t.value : t.value;
+    m[t.dataset.field] = t.dataset.field === 'portion' ? +t.value : t.value;  // name, level eller portion
     await db.put('settings', hh);
   } else if (t.dataset.act === 'filter') {
     state.recipeFilter = t.value; render();
@@ -403,8 +495,8 @@ async function addWeekToList() {
   const hh = await household();
   const week = await currentWeek();
   const key = week.id;
-  const portions = portionsFor(hh, childHere(week, hh, state.wk));
-  const lines = buildFromWeek(week, await recipesById(), portions);
+  const people = presentMembers(hh, childHere(week, hh, state.wk));
+  const lines = buildFromWeek(week, await recipesById(), people);
   if (!lines.length) { toast('Velg minst én middag først.'); return; }
   const old = (await db.list('shopping')).filter((i) => i.weekKey === key);
   const wasChecked = new Set(old.filter((i) => i.checked).map((i) => `${i.name.toLowerCase()}|${i.unit}`));
@@ -415,6 +507,38 @@ async function addWeekToList() {
   location.hash = 'liste';
 }
 
+// Fyll uka fra en av ukeplanene i kostholdsplanen. Bare måltidene dere planlegger tas med.
+async function fillFromTemplate(btn) {
+  const tpl = await db.get('templates', $('#tpl').value);
+  if (!tpl) return;
+  const week = await currentWeek();
+  const hasContent = Object.values(week.days || {}).some((d) => Object.keys(daySlots(d)).length);
+  if (hasContent && !btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = 'Erstatt ukas meny?'; return; }
+  const hh = await household();
+  const plan = tpl.plans[mainLevel(hh)] || Object.values(tpl.plans)[0];
+  for (const d of DAYS) {
+    const src = plan[d.en] || {};
+    week.days[d.id] = Object.fromEntries(hh.meals.filter((m) => src[m]).map((m) => [m, { recipeId: src[m] }]));
+  }
+  await db.put('weeks', week);
+  render();
+}
+
+async function importPlan(file) {
+  const out = $('#kp-result');
+  out.textContent = 'Leser fila …';
+  try {
+    const { recipes, templates } = convert(extractData(await file.text()));
+    await db.putMany('recipes', recipes);
+    await db.putMany('templates', templates);
+    // Eksempeloppskriftene fra første versjon trengs ikke lenger.
+    await db.removeWhere('recipes', (r) => r.id.startsWith('r-'));
+    out.textContent = `Ferdig: ${recipes.length} oppskrifter og ${templates.length} ukeplaner er lagt inn.`;
+  } catch (e) {
+    out.textContent = 'Klarte ikke å lese fila: ' + e.message;
+  }
+}
+
 function toast(msg) {
   const el = $('#status');
   el.textContent = msg;
@@ -423,7 +547,7 @@ function toast(msg) {
 
 async function guessCategory(name) {
   const n = name.toLowerCase();
-  for (const r of await db.list('recipes')) for (const i of r.ingredients) if (i.name.toLowerCase() === n) return i.category;
+  for (const r of await db.list('recipes')) for (const i of ingredientsFor(r)) if (i.name.toLowerCase() === n || i.foodName?.toLowerCase() === n) return i.category;
   return 'annet';
 }
 

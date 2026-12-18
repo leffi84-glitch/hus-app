@@ -2,10 +2,41 @@
 import { CATEGORIES } from './data.js';
 
 export const DAYS = [
-  { id: 'man', name: 'Mandag' }, { id: 'tir', name: 'Tirsdag' }, { id: 'ons', name: 'Onsdag' },
-  { id: 'tor', name: 'Torsdag' }, { id: 'fre', name: 'Fredag' }, { id: 'lor', name: 'Lørdag' },
-  { id: 'son', name: 'Søndag' },
+  { id: 'man', name: 'Mandag', en: 'MONDAY' }, { id: 'tir', name: 'Tirsdag', en: 'TUESDAY' },
+  { id: 'ons', name: 'Onsdag', en: 'WEDNESDAY' }, { id: 'tor', name: 'Torsdag', en: 'THURSDAY' },
+  { id: 'fre', name: 'Fredag', en: 'FRIDAY' }, { id: 'lor', name: 'Lørdag', en: 'SATURDAY' },
+  { id: 'son', name: 'Søndag', en: 'SUNDAY' },
 ];
+
+export const MEALS = [
+  { id: 'BREAKFAST', name: 'Frokost' }, { id: 'LUNCH', name: 'Lunsj' },
+  { id: 'DINNER', name: 'Middag' }, { id: 'SNACK', name: 'Mellommåltid' },
+];
+export const LEVELS = ['KCAL_1750', 'KCAL_2250', 'KCAL_2750'];
+export const levelLabel = (l) => (l ? l.replace('KCAL_', '') + ' kcal' : 'Vanlig porsjon');
+
+// Måltidene for én dag. Eldre data hadde bare middag rett på dagen ({ recipeId }).
+export function daySlots(dayDoc) {
+  if (!dayDoc) return {};
+  if (dayDoc.recipeId) return { DINNER: { recipeId: dayDoc.recipeId, portions: dayDoc.portions } };
+  return dayDoc;
+}
+
+// Ingredienser for ÉN person. Oppskrifter fra kostholdsplanen har én variant per
+// kalorinivå; mangler nivået, skaleres nærmeste variant (samme regel som i planen).
+export function ingredientsFor(recipe, level) {
+  if (recipe.variants) {
+    const avail = Object.keys(recipe.variants);
+    if (!avail.length) return [];
+    const target = +(level || 'KCAL_2250').replace('KCAL_', '');
+    const src = recipe.variants[level] ? level
+      : avail.sort((a, b) => Math.abs(+a.slice(5) - target) - Math.abs(+b.slice(5) - target))[0];
+    const scale = target / +src.slice(5);
+    return recipe.variants[src].ings.map((i) => ({ ...i, amount: (i.amount || 0) * scale }));
+  }
+  const per = 1 / (recipe.servings || 4);
+  return (recipe.ingredients || []).map((i) => ({ ...i, amount: (i.amount || 0) * per }));
+}
 
 // ISO-ukenummer (norsk standard, uka starter mandag).
 export function isoWeek(date) {
@@ -48,10 +79,11 @@ export function childHere(weekDoc, household, wk) {
 }
 
 // Antall porsjoner for en uke, basert på hvem som er hjemme.
+export function presentMembers(household, isChildHere) {
+  return household.members.filter((m) => m.alwaysHome || (m.role === 'child' && isChildHere));
+}
 export function portionsFor(household, isChildHere) {
-  return household.members
-    .filter((m) => m.alwaysHome || (m.role === 'child' && isChildHere))
-    .reduce((sum, m) => sum + (m.portion ?? 1), 0);
+  return presentMembers(household, isChildHere).reduce((sum, m) => sum + (m.portion ?? 1), 0);
 }
 
 const catIndex = Object.fromEntries(CATEGORIES.map((c, i) => [c.id, i]));
@@ -67,28 +99,47 @@ function roundNice(n, unit) {
 }
 
 // Lag handlelistelinjer fra en ukesmeny.
-// Hver dag kan overstyre porsjoner (f.eks. gjester), ellers brukes ukens antall.
-export function buildFromWeek(weekDoc, recipesById, defaultPortions) {
+// people: hvem som spiser, som liste [{ level, portion }] (eller bare et antall).
+// Et måltid kan overstyre antall porsjoner (f.eks. gjester).
+export function buildFromWeek(weekDoc, recipesById, people) {
+  if (typeof people === 'number') people = Array.from({ length: people }, () => ({ level: null, portion: 1 }));
   const merged = new Map();
+  const add = (i, factor, recipeName) => {
+    if (i.pantry) return;
+    const key = i.foodId ? `f${i.foodId}` : `${i.name.trim().toLowerCase()}|${i.unit}`;
+    let e = merged.get(key);
+    if (!e) {
+      const name = i.foodName || i.name;
+      e = { name: name[0].toUpperCase() + name.slice(1), category: i.category || 'annet', units: new Map(), gPer: new Map(), grams: 0, gramsKnown: true, recipes: new Set() };
+      merged.set(key, e);
+    }
+    const amt = i.amount * factor;
+    e.units.set(i.unit, (e.units.get(i.unit) || 0) + amt);
+    if (i.g) { e.grams += amt * i.g; e.gPer.set(i.unit, i.g); } else e.gramsKnown = false;
+    e.recipes.add(recipeName);
+  };
   for (const day of DAYS) {
-    const slot = weekDoc?.days?.[day.id];
-    if (!slot?.recipeId) continue;
-    const r = recipesById[slot.recipeId];
-    if (!r) continue;
-    const portions = slot.portions ?? defaultPortions;
-    const factor = portions / (r.servings || 4);
-    for (const i of r.ingredients) {
-      const key = `${i.name.trim().toLowerCase()}|${i.unit}`;
-      const prev = merged.get(key);
-      if (prev) {
-        prev.amount += i.amount * factor;
-        prev.recipes.add(r.name);
-      } else {
-        merged.set(key, { name: i.name, unit: i.unit, category: i.category || 'annet', amount: i.amount * factor, recipes: new Set([r.name]) });
-      }
+    for (const slot of Object.values(daySlots(weekDoc?.days?.[day.id]))) {
+      const r = slot?.recipeId && recipesById[slot.recipeId];
+      if (!r) continue;
+      const eaters = slot.portions
+        ? Array.from({ length: slot.portions }, (_, k) => people[k] || people[0] || { level: null, portion: 1 })
+        : people;
+      for (const p of eaters) for (const i of ingredientsFor(r, p.level)) add(i, slot.portions ? 1 : (p.portion ?? 1), r.name);
     }
   }
-  return [...merged.values()].map((x) => ({ ...x, amount: roundNice(x.amount, x.unit), recipes: [...x.recipes] }));
+  return [...merged.values()].map((e) => {
+    let unit, amount;
+    if (e.units.size === 1) [[unit, amount]] = [...e.units];
+    else if (e.gramsKnown) {
+      // Ulike enheter for samme vare: regn om til den enheten som utgjør mest.
+      unit = [...e.units].sort((a, b) => b[1] * e.gPer.get(b[0]) - a[1] * e.gPer.get(a[0]))[0][0];
+      amount = e.grams / e.gPer.get(unit);
+    } else [[unit, amount]] = [...e.units].sort((a, b) => b[1] - a[1]);
+    if (unit === 'g' && amount >= 1000) { unit = 'kg'; amount /= 1000; }
+    if (unit === 'dl' && amount >= 10) { unit = 'l'; amount /= 10; }
+    return { name: e.name, category: e.category, unit, amount: roundNice(amount, unit), recipes: [...e.recipes] };
+  });
 }
 
 export function sortByCategory(items) {
@@ -99,4 +150,15 @@ export function sortByCategory(items) {
 export function formatAmount(n) {
   if (n == null || n === '') return '';
   return Number.isInteger(n) ? String(n) : String(n).replace('.', ',');
+}
+
+// Mengde i oppskrifter: brøker for små tall (1/4, 1/2 …), ellers pene tall.
+export function formatQty(x, unit) {
+  if (x == null) return '';
+  if (['g', 'ml'].includes(unit)) return String(Math.round(x / 5) * 5 || Math.round(x));
+  const whole = Math.floor(x + 1e-9), frac = x - whole;
+  const fr = [[0, ''], [0.25, '1/4'], [1 / 3, '1/3'], [0.5, '1/2'], [2 / 3, '2/3'], [0.75, '3/4'], [1, '']];
+  const [v, s] = fr.reduce((best, f) => (Math.abs(frac - f[0]) < Math.abs(frac - best[0]) ? f : best));
+  const w = v === 1 ? whole + 1 : whole;
+  return w ? `${w}${s ? ' ' + s : ''}` : (s || '1/4');
 }

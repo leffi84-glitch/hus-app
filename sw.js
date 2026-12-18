@@ -1,9 +1,10 @@
 // Mellomlagrer appen slik at den åpner og virker uten nett (f.eks. i butikken).
-const CACHE = 'husapp-v15';
+const CACHE = 'husapp-v18';
 const FILES = [
   './', './index.html', './css/style.css', './manifest.webmanifest', './icon.svg',
   './js/app.js', './js/data.js', './js/logic.js', './js/store.js', './js/cloud.js', './js/config.js', './js/import-kostholdsplan.js',
   './js/calendar.js', './js/calendar-view.js',
+  './js/house.js', './js/house-data.js', './js/house-status.js', './js/house-view.js',
 ];
 
 self.addEventListener('install', (e) => {

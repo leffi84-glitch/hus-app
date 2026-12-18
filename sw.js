@@ -1,5 +1,5 @@
 // Mellomlagrer appen slik at den åpner og virker uten nett (f.eks. i butikken).
-const CACHE = 'husapp-v6';
+const CACHE = 'husapp-v7';
 const FILES = [
   './', './index.html', './css/style.css', './manifest.webmanifest', './icon.svg',
   './js/app.js', './js/data.js', './js/logic.js', './js/store.js', './js/cloud.js', './js/config.js', './js/import-kostholdsplan.js',
@@ -18,7 +18,8 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== self.location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    // no-cache: spør alltid GitHub om fila er endret, i stedet for å bruke nettleserens 10-minutters cache.
+    fetch(e.request, { cache: 'no-cache' })
       .then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); return res; })
       .catch(() => caches.match(e.request, { ignoreSearch: true })),
   );

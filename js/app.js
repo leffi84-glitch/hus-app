@@ -42,7 +42,15 @@ async function init() {
   });
   window.addEventListener('online', renderStatus);
   window.addEventListener('offline', renderStatus);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    // Når en ny versjon tar over, last siden på nytt én gang så alle filene er nye.
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloaded && !document.activeElement?.matches('input,textarea')) { reloaded = true; location.reload(); }
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+  }
 
   if (!SUPABASE_URL) { db = new LocalAdapter(); await seedIfEmpty(); return render(); }
   api = new CloudApi(SUPABASE_URL, SUPABASE_KEY);

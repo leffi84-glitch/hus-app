@@ -19,6 +19,23 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const catName = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.name]));
 
+// Lyst/mørkt tema. 'auto' følger telefonens innstilling (se også skriptet i index.html).
+const THEME_KEY = 'husapp:_tema';
+const theme = () => localStorage.getItem(THEME_KEY) || 'auto';
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const t = theme();
+  if (t === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+  const dark = t === 'dark' || (t === 'auto' && darkQuery.matches);
+  $('meta[name=theme-color]').content = dark ? '#1f3a2b' : '#2f6f4f';
+}
+function setTheme(t) {
+  if (t === 'auto') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, t);
+  applyTheme();
+}
+darkQuery.addEventListener('change', applyTheme);
+
 const state = {
   tab: location.hash.slice(1) || 'hjem',
   wk: isoWeek(new Date()),
@@ -608,6 +625,12 @@ async function viewSettings() {
       <label class="radio"><input type="radio" name="parity" value="" ${!hh.childWeekParity ? 'checked' : ''}> Ikke fast</label>
     </section>
     <section class="card">
+      <h3>Utseende</h3>
+      <p class="muted small">Gjelder bare denne enheten.</p>
+      ${[['auto', 'Følg telefonen'], ['light', 'Lyst'], ['dark', 'Mørkt']].map(([v, n]) =>
+        `<label class="radio"><input type="radio" name="tema" value="${v}" ${theme() === v ? 'checked' : ''}> ${n}</label>`).join('')}
+    </section>
+    <section class="card">
       <h3>Husstanden</h3>
       <p class="muted small">Kalorinivået bestemmer mengdene i oppskriftene fra kostholdsplanen. Porsjon brukes for vanlige oppskrifter (1 = en voksenporsjon).</p>
       ${hh.members.map((m, i) => `<div class="member">
@@ -749,6 +772,8 @@ async function onChange(e) {
   } else if (t.dataset.check) {
     const item = await db.get('shopping', t.dataset.check);
     await db.put('shopping', { ...item, checked: t.checked }); render();
+  } else if (t.name === 'tema') {
+    setTheme(t.value);
   } else if (t.name === 'parity') {
     const hh = await household();
     await db.put('settings', { ...hh, childWeekParity: t.value || null }); render();

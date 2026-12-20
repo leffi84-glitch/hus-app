@@ -60,3 +60,38 @@ for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
 for (let k = 0; k < 12; k++) for (let x = 95; x < 180; x++) for (let y = 70 + k * 22; y < 74 + k * 22; y++) { const o = (y * W + x) * 4; lin[o] = lin[o + 1] = lin[o + 2] = 60; }
 const lr = findReceipt(lin, W, H);
 assert(lr.found && lr.corners.every((c, i) => Math.hypot(c.x - quad2[i].x, c.y - quad2[i].y) < 6), 'kvittering på lys beige duk ' + JSON.stringify(lr.corners));
+
+
+// Ujevnt lys på lin-duk (fargene er målt fra et ekte bilde, grovt rutenett 6 × 8):
+// duken øverst er lysere enn papiret nederst, som ligger i skygge. Papiret er likevel mindre farget.
+{
+  const BG = [
+    [[163, 138, 118], [184, 161, 140], [204, 181, 159], [194, 173, 152], [198, 173, 150], [190, 166, 144]],
+    [[175, 150, 128], [177, 151, 130], [185, 158, 136], [189, 161, 139], [193, 165, 143], [186, 161, 140]],
+    [[173, 147, 126], [169, 144, 123], [174, 149, 128], [178, 152, 131], [183, 156, 135], [179, 153, 133]],
+    [[169, 143, 121], [161, 136, 115], [165, 140, 119], [169, 144, 123], [173, 148, 128], [173, 146, 127]],
+    [[163, 138, 116], [157, 132, 111], [159, 134, 113], [160, 134, 115], [162, 136, 117], [162, 136, 118]],
+    [[153, 128, 108], [147, 123, 103], [150, 125, 106], [152, 127, 109], [155, 130, 111], [155, 130, 112]],
+    [[145, 122, 103], [141, 118, 100], [144, 120, 102], [147, 124, 106], [147, 123, 105], [146, 122, 105]],
+    [[131, 110, 93], [124, 104, 88], [129, 108, 93], [123, 103, 88], [139, 117, 99], [142, 119, 102]],
+  ];
+  const PAPER = [[214, 196, 179], [212, 193, 177], [207, 188, 171], [210, 189, 172], [189, 170, 153], [186, 167, 150], [179, 160, 144], [178, 160, 144]];
+  const lerp = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  const at = (G, x, y) => { // bilineær i rutenettet
+    const gx = Math.min(G[0].length - 1.001, Math.max(0, x / W * G[0].length - 0.5)), gy = Math.min(G.length - 1.001, Math.max(0, y / H * G.length - 0.5));
+    const i = Math.floor(gx), j = Math.floor(gy);
+    return lerp(lerp(G[j][i], G[j][i + 1], gx - i), lerp(G[j + 1][i], G[j + 1][i + 1], gx - i), gy - j);
+  };
+  const img = new Uint8ClampedArray(W * H * 4);
+  const q = [{ x: 86, y: 34 }, { x: 206, y: 33 }, { x: 188, y: 365 }, { x: 69, y: 343 }];
+  const ins = (x, y) => { let sign = 0; for (let i = 0; i < 4; i++) { const a = q[i], b = q[(i + 1) % 4];
+    const c = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x); if (c !== 0) { if (sign && Math.sign(c) !== sign) return false; sign = Math.sign(c); } } return true; };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const o = (y * W + x) * 4, n = ((x * 31 + y * 17) % 17) - 8;
+    const c = ins(x + 0.5, y + 0.5) ? at(PAPER.map((r) => [r, r]), x, y) : at(BG, x, y).map((v) => v + n);
+    img[o] = c[0]; img[o + 1] = c[1]; img[o + 2] = c[2]; img[o + 3] = 255;
+  }
+  for (let k = 0; k < 12; k++) for (let x = 100; x < 175; x++) for (let y = 70 + k * 22; y < 74 + k * 22; y++) { const o = (y * W + x) * 4; img[o] = img[o + 1] = img[o + 2] = 50; }
+  const r = findReceipt(img, W, H);
+  assert(r.found && r.corners.every((c, i) => Math.hypot(c.x - q[i].x, c.y - q[i].y) < 6), 'kvittering på lin-duk med ujevnt lys ' + JSON.stringify(r.corners));
+}

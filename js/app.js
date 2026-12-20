@@ -63,7 +63,7 @@ function me() {
 const house = setupHouse({ me, esc, household, render: () => render() });
 const calendar = setupCalendar({ db: () => db, api: () => api, me, household, getWeek, esc, render: () => render(), toast: (m) => toast(m) });
 const receipts = setupReceipts({
-  db: () => db, api: () => api, me, hhId: () => cachedHousehold()?.id, esc, render: () => render(), toast: (m) => toast(m),
+  db: () => db, api: () => api, me, household, hhId: () => cachedHousehold()?.id, esc, render: () => render(), toast: (m) => toast(m),
   toBase64: (b) => toBase64(b), newId,
 });
 

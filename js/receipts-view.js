@@ -3,7 +3,7 @@
 // Bare voksne ser kvitteringene; det håndheves også i databasen (supabase/05-kvitteringer.sql).
 import {
   RECEIPT_CATEGORIES, PAYMENTS, categoryName, paymentName, fmtDate, fmtKr, claimDeadline, warrantyUntil, returnUntil,
-  filterReceipts, receiptYears, searchText, applyReading, toCsv, toJson, photoFileName, makeZip, ZIP_README, MONTHS,
+  filterReceipts, receiptYears, searchText, applyReading, toCsv, toJson, forWhomName, photoFileName, makeZip, ZIP_README, MONTHS,
 } from './receipts.js';
 import { findReceipt, outputSize, warp, scaleCorners } from './crop.js';
 
@@ -13,7 +13,7 @@ const IMG_MAX = 2000;  // px på lengste side: små skrifttyper må kunne leses 
 const SRC_MAX = 3200;  // originalen skaleres hit før beskjæring (nok for skarp tekst, sparer minne)
 const FIND_MAX = 400;  // kvitteringen letes etter i en liten kopi (raskt)
 
-// ctx: { db(), api(), me(), hhId(), esc, render(), toast(msg), toBase64(blob), newId() }
+// ctx: { db(), api(), me(), household(), hhId(), esc, render(), toast(msg), toBase64(blob), newId() }
 export function setupReceipts(ctx) {
   const { esc } = ctx;
   // pick: null = vanlig visning, Set = velger enkeltkvitteringer til eksport
@@ -23,6 +23,9 @@ export function setupReceipts(ctx) {
   let dragK = null;      // hjørnet som dras nå
   const isChild = () => ctx.me()?.role === 'child';
   const today = () => new Date().toISOString().slice(0, 10);
+  // { medlem-id: navn } fra husstanden (samme navn som i matplanen og kalenderen).
+  const people = async () => Object.fromEntries(((await ctx.household())?.members || []).map((m) => [m.id, m.name]));
+  let nm = {};           // people() for siste tegning av lista
 
   // ---------- liste ----------
   async function view() {
@@ -31,6 +34,7 @@ export function setupReceipts(ctx) {
     if (st.crop) return viewCrop();
     if (st.sel) return viewOne();
     const all = await ctx.db().list(COL);
+    nm = await people();
     const list = filterReceipts(all, { q: '', year: st.year, month: st.month, category: st.cat });
     const nPick = st.pick?.size || 0;
     const years = receiptYears(all);
@@ -79,13 +83,15 @@ export function setupReceipts(ctx) {
     const claim = claimDeadline(r);
     const active = claim && claim.until >= today();
     const picked = st.pick?.has(r.id);
-    return `<li class="card rc-row ${st.pick ? 'picking' : ''} ${picked ? 'picked' : ''}" data-act="${st.pick ? 'rc-pick' : 'rc-open'}" data-id="${esc(r.id)}" data-text="${esc(searchText(r))}" data-total="${+r.total || 0}">
+    return `<li class="card rc-row ${st.pick ? 'picking' : ''} ${picked ? 'picked' : ''}" data-act="${st.pick ? 'rc-pick' : 'rc-open'}" data-id="${esc(r.id)}" data-text="${esc(searchText(r, nm))}" data-total="${+r.total || 0}">
       ${st.pick ? `<span class="rc-check" aria-hidden="true">${picked ? '✓' : ''}</span>` : ''}
       ${r.photos?.[0] ? `<img data-photo="${esc(r.photos[0])}" alt="">` : '<span class="rc-noimg">🧾</span>'}
       <div class="rc-main">
         <b>${esc(r.store || (r.status === 'leser' ? 'Leser …' : 'Ukjent butikk'))}</b>
         <span class="muted small">${esc(fmtDate(r.date))}${r.summary ? ' · ' + esc(r.summary) : ''}</span>
         <span class="tags"><span class="tag">${esc(categoryName(r.category))}</span>
+          ${r.forWhom ? `<span class="tag">${esc(forWhomName(r, nm))}</span>` : ''}
+          ${r.work ? '<span class="tag rc-work">Jobb</span>' : ''}
           ${active ? `<span class="tag rc-claim">Reklamasjon til ${esc(fmtDate(claim.until))}</span>` : ''}
           ${r.status === 'feil' ? '<span class="tag rc-err">Ikke lest</span>' : ''}</span>
       </div>
@@ -116,6 +122,9 @@ export function setupReceipts(ctx) {
     const claim = claimDeadline(r), warr = warrantyUntil(r), ret = returnUntil(r);
     const opt = (list, cur) => list.map((x) => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
     const itemsSum = (r.items || []).reduce((a, i) => a + (+i.amount || 0), 0);
+    const hh = await ctx.household();
+    const who = [{ id: '', name: '– ikke valgt –' }, ...(hh?.members || []).map((m) => ({ id: m.id, name: m.name })), { id: 'felles', name: 'Felles' }];
+    const savedBy = r.createdByName || (r.createdBy && r.createdBy === ctx.me()?.userId ? ctx.me()?.name : '');
     return `
       <button class="link" data-act="rc-back">‹ Alle kvitteringer</button>
       <div class="rc-photos">${(r.photos || []).map((p) => `<img data-photo="${esc(p)}" data-act="rc-zoom" alt="Kvittering">`).join('')}</div>
@@ -137,7 +146,11 @@ export function setupReceipts(ctx) {
           <label>Betaling <select name="payment">${opt(PAYMENTS, r.payment || 'ukjent')}</select></label>
           <label>Kort (siste 4) <input name="cardLast4" inputmode="numeric" maxlength="4" value="${esc(r.cardLast4 || '')}"></label>
         </div>
-        <label>Kategori <select name="category">${opt(RECEIPT_CATEGORIES, r.category || 'annet')}</select></label>
+        <div class="two">
+          <label>Kategori <select name="category">${opt(RECEIPT_CATEGORIES, r.category || 'annet')}</select></label>
+          <label>Gjelder <select name="forWhom">${opt(who, r.forWhom || '')}</select></label>
+        </div>
+        <label class="radio"><input type="checkbox" name="work" ${r.work ? 'checked' : ''}> Jobb / refunderes (holdes utenfor privatregnskapet)</label>
         <label>Tagger (komma mellom) <input name="tags" value="${esc((r.tags || []).join(', '))}" placeholder="f.eks. jul, hytta, garanti"></label>
         <div class="two">
           <label>Garanti (mnd) <input name="warrantyMonths" inputmode="numeric" value="${r.warrantyMonths ?? ''}"></label>
@@ -151,6 +164,7 @@ export function setupReceipts(ctx) {
           <select name="itemLife" data-k="${k}" aria-label="Varighet">${opt([{ id: 'forbruk', name: 'Forbruk' }, { id: 'vanlig', name: 'Varig (2 år)' }, { id: 'lang', name: 'Lang levetid (5 år)' }], i.lifespan)}</select>
         </li>`).join('')}</ul>
         ${r.total != null && Math.abs(itemsSum - r.total) >= 0.01 ? `<p class="muted small">Varene summerer til ${esc(fmtKr(itemsSum))}. Differansen (rabatt, pant, avrunding) føres på hovedkategorien i eksporten.</p>` : ''}` : ''}
+        ${savedBy ? `<p class="muted small">Lagret av ${esc(savedBy)}${r.createdAt ? ' ' + esc(fmtDate(new Date(r.createdAt).toISOString().slice(0, 10))) : ''}</p>` : ''}
         <button class="primary wide">Lagre</button>
         <p class="error" role="alert"></p>
       </form>
@@ -178,7 +192,7 @@ export function setupReceipts(ctx) {
       }));
       rec = await ctx.db().put(COL, {
         id, photos, status: 'leser', store: '', date: today(), total: null, items: [], category: 'annet', tags: [],
-        createdBy: ctx.me()?.userId, createdAt: Date.now(),
+        createdBy: ctx.me()?.userId, createdByName: ctx.me()?.name || null, createdAt: Date.now(),
       });
       clearParts();
     } catch (e) {
@@ -226,6 +240,7 @@ export function setupReceipts(ctx) {
       payment: fd.get('payment'), cardLast4: fd.get('cardLast4').trim() || null, category: fd.get('category'),
       tags: [...new Set(fd.get('tags').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean))],
       warrantyMonths: num(fd.get('warrantyMonths')), returnDays: num(fd.get('returnDays')),
+      forWhom: fd.get('forWhom') || null, work: fd.get('work') === 'on',
       note: fd.get('note').trim(), status: r.status === 'leser' ? 'lest' : r.status, edited: true,
     });
     ctx.toast('Kvitteringen er lagret');
@@ -335,6 +350,7 @@ export function setupReceipts(ctx) {
     if (!list.length) return ctx.toast('Ingen kvitteringer å eksportere');
     const name = st.pick ? `kvitteringer-utvalg-${list.length}-${today()}.${fmt}`
       : `kvitteringer-${st.year || 'alle'}${st.year && st.month ? '-' + st.month : ''}${st.cat ? '-' + st.cat : ''}-${today()}.${fmt}`;
+    const who = await people();
     let file;
     if (fmt === 'zip') {
       // Bildene hentes ett og ett (fra cachen hvis mulig) og legges i mappa bilder/ i ZIP-en.
@@ -349,13 +365,13 @@ export function setupReceipts(ctx) {
       const enc = new TextEncoder();
       files.unshift(
         { name: 'LES-MEG.txt', data: enc.encode(ZIP_README + (missing.length ? `\nDisse bildene kunne ikke hentes: ${missing.join(', ')}\n` : '')) },
-        { name: 'kvitteringer.csv', data: enc.encode(toCsv(list, names)) },
-        { name: 'kvitteringer.json', data: enc.encode(toJson(list, names)) },
+        { name: 'kvitteringer.csv', data: enc.encode(toCsv(list, names, who)) },
+        { name: 'kvitteringer.json', data: enc.encode(toJson(list, names, who)) },
       );
       file = new File([makeZip(files)], name, { type: 'application/zip' });
       st.exportBusy = missing.length ? `${missing.length} bilder kunne ikke hentes (står i LES-MEG.txt).` : ''; setStatus();
     } else {
-      const text = fmt === 'csv' ? toCsv(list) : toJson(list);
+      const text = fmt === 'csv' ? toCsv(list, {}, who) : toJson(list, {}, who);
       file = new File([text], name, { type: fmt === 'csv' ? 'text/csv' : 'application/json' });
     }
     // På mobil: del-menyen (lagre i Filer, send på e-post …). På PC: vanlig nedlasting.

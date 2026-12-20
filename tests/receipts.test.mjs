@@ -58,3 +58,6 @@ writeFileSync(zp, zip);
 let ok = false;
 try { ok = execFileSync('python3', ['-I', '-c', 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); print(z.testzip() is None and z.namelist()==["kvitteringer.csv","bilder/ø.jpg"] and z.read("bilder/ø.jpg")==bytes([1,2,3,255]))', zp]).toString().trim() === 'True'; } catch {}
 assert(ok, 'ZIP kan åpnes, riktige navn og innhold (CRC ok)');
+const ml = [{ id: 'n', date: '2026-11-30' }, { id: 'd', date: '2026-12-01' }, { id: 'o', date: '2025-12-24' }];
+assert(eq(filterReceipts(ml, { year: '2026', month: '12' }).map((r) => r.id), ['d']), 'måned innenfor år');
+assert(eq(filterReceipts(ml, { month: '12' }).map((r) => r.id), ['d', 'n', 'o']), 'måned uten år filtrerer ikke');

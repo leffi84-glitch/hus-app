@@ -64,7 +64,7 @@ const house = setupHouse({ me, esc, household, render: () => render() });
 const calendar = setupCalendar({ db: () => db, api: () => api, me, household, getWeek, esc, render: () => render(), toast: (m) => toast(m) });
 const receipts = setupReceipts({
   db: () => db, api: () => api, me, hhId: () => cachedHousehold()?.id, esc, render: () => render(), toast: (m) => toast(m),
-  shrinkImage: (f, max) => shrinkImage(f, max), toBase64: (b) => toBase64(b), newId,
+  toBase64: (b) => toBase64(b), newId,
 });
 
 // ---------- oppstart ----------

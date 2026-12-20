@@ -125,7 +125,7 @@ export function applyReading(rec, x) {
 
 // ---------- eksport ----------
 // CSV med én rad per varelinje, klar for Excel (semikolon, desimalkomma) og for Claude.
-// links: { sti: url } med lenker til bildene (valgfritt).
+// links: { sti: filnavn } – i ZIP-eksporten peker «Bilde» på fila i mappa bilder/.
 export const CSV_HEADER = ['Dato', 'Butikk', 'Org.nr', 'Vare', 'Antall', 'Beløp', 'Kategori', 'Varighet',
   'Kvittering totalt', 'Betaling', 'Kort (siste 4)', 'Tagger', 'Reklamasjon til', 'Garanti til', 'Bytterett til',
   'Notat', 'Kvittering-id', 'Bilde'];
@@ -152,7 +152,7 @@ export function toCsv(list, links = {}) {
   return '\ufeff' + rows.map((row) => row.map(cell).join(';')).join('\r\n') + '\r\n';
 }
 
-// JSON med alle felt, frister regnet ut, og lenker til bildene.
+// JSON med alle felt, frister regnet ut, og filnavnet til bildene i ZIP-en.
 export function toJson(list, links = {}) {
   return JSON.stringify({
     exported: new Date().toISOString(),
@@ -163,7 +163,74 @@ export function toJson(list, links = {}) {
       payment: r.payment, cardLast4: r.cardLast4, category: r.category, tags: r.tags || [], summary: r.summary, note: r.note,
       items: r.items || [], split: splitByCategory(r),
       claimUntil: claimDeadline(r)?.until || null, warrantyUntil: warrantyUntil(r), returnUntil: returnUntil(r),
-      photos: (r.photos || []).map((p) => ({ path: p, url: links[p] || null })),
+      photos: (r.photos || []).map((p) => ({ path: p, file: links[p] || null })),
     })),
   }, null, 2);
 }
+
+// ---------- ZIP ----------
+// Filnavn for et kvitteringsbilde i ZIP-en, f.eks. «bilder/2026-12-19_obs-bygg-sandnes_baab77c2.jpg».
+export function photoFileName(r, i) {
+  const slug = (r.store || 'ukjent').toLowerCase()
+    .replace(/æ/g, 'ae').replace(/ø/g, 'o').replace(/å/g, 'a')
+    .normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'ukjent';
+  const part = (r.photos || []).length > 1 ? `-del${i + 1}` : '';
+  return `bilder/${r.date || 'udatert'}_${slug}_${String(r.id).slice(0, 8)}${part}.jpg`;
+}
+
+// Lag en ZIP-fil (uten komprimering; JPEG er allerede komprimert). files: [{ name, data: Uint8Array }].
+// Gir Uint8Array. Navn i UTF-8, så æøå vises riktig.
+export function makeZip(files, when = new Date()) {
+  const enc = new TextEncoder();
+  const dosTime = (when.getHours() << 11) | (when.getMinutes() << 5) | (when.getSeconds() >> 1);
+  const dosDate = ((when.getFullYear() - 1980) << 9) | ((when.getMonth() + 1) << 5) | when.getDate();
+  const local = [], central = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name);
+    const data = f.data;
+    const crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint16(10, dosTime, true); h.setUint16(12, dosDate, true); h.setUint32(14, crc, true);
+    h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
+    local.push(new Uint8Array(h.buffer), name, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
+    c.setUint16(10, 0, true); c.setUint16(12, dosTime, true); c.setUint16(14, dosDate, true); c.setUint32(16, crc, true);
+    c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, name.length, true);
+    c.setUint32(42, offset, true);
+    central.push(new Uint8Array(c.buffer), name);
+    offset += 30 + name.length + data.length;
+  }
+  const cdSize = central.reduce((a, b) => a + b.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  const parts = [...local, ...central, new Uint8Array(end.buffer)];
+  const out = new Uint8Array(parts.reduce((a, b) => a + b.length, 0));
+  let pos = 0;
+  for (const p of parts) { out.set(p, pos); pos += p.length; }
+  return out;
+}
+
+let CRC_TABLE = null;
+function crc32(data) {
+  if (!CRC_TABLE) {
+    CRC_TABLE = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; CRC_TABLE[n] = c >>> 0; }
+  }
+  let c = 0xffffffff;
+  for (let i = 0; i < data.length; i++) c = CRC_TABLE[(c ^ data[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+// Forklaring som legges i ZIP-en, så både folk og AI-verktøy forstår innholdet.
+export const ZIP_README = `Kvitteringer fra Hus-appen
+
+kvitteringer.csv  – én rad per vare (semikolon, desimalkomma). Kolonnen «Bilde» viser hvilken fil i mappa bilder/ som hører til.
+kvitteringer.json – alle felt, inkludert summer per kategori («split») og frister.
+bilder/           – bildene av kvitteringene. Lange kvitteringer kan ha flere deler (-del1, -del2 …).
+
+Beløp er i kroner inkludert mva. Reklamasjonsfrist er regnet ut fra kjøpsdato: 2 år, eller 5 år for ting med lang levetid.
+`;

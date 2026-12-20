@@ -54,27 +54,97 @@ export function largestBright(gray, w, h, threshold) {
   return best || [];
 }
 
-// Foreslå hjørner for kvitteringen. Virker best når kvitteringen ligger på et mørkere underlag.
-// Finner den ikke noe fornuftig, foreslås hele bildet med litt marg.
-export function findReceipt(gray, w, h) {
-  const fallback = defaultCorners(w, h);
-  const t = otsu(gray);
-  const comp = largestBright(gray, w, h, t);
-  if (comp.length < w * h * 0.05) return { corners: fallback, found: false };
-  // Hjørnene er punktene lengst ut i hver diagonal retning.
-  let tl, tr, br, bl, sMin = Infinity, sMax = -Infinity, dMin = Infinity, dMax = -Infinity;
-  for (const p of comp) {
-    const x = p % w, y = (p - x) / w, s = x + y, d = x - y;
-    if (s < sMin) { sMin = s; tl = { x, y }; }
-    if (s > sMax) { sMax = s; br = { x: x + 1, y: y + 1 }; }
-    if (d > dMax) { dMax = d; tr = { x: x + 1, y }; }
-    if (d < dMin) { dMin = d; bl = { x, y: y + 1 }; }
+// «Papirhet»: lyst og lite farget. Kvitteringspapir er nesten hvitt, mens bord, tekstil og tre
+// har farge (f.eks. beige lin) eller er mørke. Gir én verdi per piksel (0–255).
+export function paperness(rgba, w, h) {
+  const out = new Uint8Array(w * h);
+  for (let i = 0, j = 0; i < out.length; i++, j += 4) {
+    const r = rgba[j], g = rgba[j + 1], b = rgba[j + 2];
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    out[i] = Math.max(0, mn - (mx - mn));
   }
-  const corners = [tl, tr, br, bl];
-  const area = quadArea(corners);
-  // Papiret dekker nesten hele bildet (lyst bord) eller er en tynn strek: bruk hele bildet.
-  if (area > w * h * 0.97 || area < w * h * 0.05) return { corners: fallback, found: false };
-  return { corners, found: true };
+  return out;
+}
+
+// Foreslå hjørner for kvitteringen ut fra et lite RGBA-bilde (ca. 400 px).
+// Prøver mange terskler: for hver finnes det største papirområdet, dets omsluttende form (konveks innhylling)
+// og den største firkanten inni den. Vi velger terskelen der området er mest firkantet, ikke lekker ut til
+// bildekantene, og der svaret er stabilt (nesten likt ved naboterskelen). Finner den ingenting, foreslås hele bildet.
+export function findReceipt(rgba, w, h) {
+  const g = paperness(rgba, w, h);
+  const t0 = otsu(g);
+  const cand = [];
+  for (let t = Math.max(10, t0 - 40); t < 245; t += 5) {
+    const comp = largestBright(g, w, h, t);
+    if (comp.length < w * h * 0.03) break;
+    const touched = new Set();
+    const rows = new Map();
+    for (const p of comp) {
+      const x = p % w, y = (p - x) / w;
+      if (x === 0) touched.add('v'); if (x === w - 1) touched.add('h'); if (y === 0) touched.add('o'); if (y === h - 1) touched.add('n');
+      const r = rows.get(y);
+      if (!r) rows.set(y, [x, x]); else { if (x < r[0]) r[0] = x; if (x > r[1]) r[1] = x; }
+    }
+    // Rører området tre eller fire bildekanter, har det lekket ut i underlaget. (En lang kvittering i deler rører to.)
+    if (touched.size >= 3) continue;
+    const hull = rowHull(rows);
+    const hullArea = polygonArea(hull);
+    const q = maxQuad(hull);
+    if (!q) continue;
+    let filled = 0;
+    for (const [a, b] of rows.values()) filled += b - a + 1; // tekst er hull i papiret; fyll radene
+    const solidity = filled / hullArea, rect = quadArea(q) / hullArea;
+    const score = (solidity * rect) ** 3 * Math.sqrt(comp.length / (w * h)) * (touched.size ? 0.9 : 1);
+    cand.push({ score, corners: orderCorners(q) });
+  }
+  let best = null;
+  const shift = (a, b) => Math.max(...a.corners.map((p, i) => Math.hypot(p.x - b.corners[i].x, p.y - b.corners[i].y)));
+  for (let i = 0; i < cand.length; i++) {
+    const nb = [cand[i - 1], cand[i + 1]].filter(Boolean);
+    const moved = nb.length ? Math.min(...nb.map((n) => shift(cand[i], n))) : Math.max(w, h) * 0.05;
+    const score = cand[i].score * Math.exp(-moved / (Math.max(w, h) * 0.03));
+    if (!best || score > best.score) best = { score, corners: cand[i].corners };
+  }
+  const area = best ? quadArea(best.corners) : 0;
+  if (!best || best.score < 0.05 || area < w * h * 0.04 || area > w * h * 0.97) return { corners: defaultCorners(w, h), found: false };
+  return { corners: best.corners, found: true };
+}
+
+// Konveks innhylling av et område gitt som [min x, maks x] per rad.
+function rowHull(rows) {
+  const pts = [];
+  for (const [y, [a, b]] of rows) pts.push({ x: a, y }, { x: b + 1, y }, { x: a, y: y + 1 }, { x: b + 1, y: y + 1 });
+  pts.sort((p, q) => p.x - q.x || p.y - q.y);
+  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lo = [], up = [];
+  for (const p of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+  for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+function polygonArea(P) {
+  let a = 0;
+  for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; a += p.x * q.y - q.x * p.y; }
+  return Math.abs(a) / 2;
+}
+// Største firkant med hjørner på innhyllingen (maks 48 punkter, så det går raskt).
+function maxQuad(H) {
+  if (H.length < 4) return null;
+  let P = H;
+  if (H.length > 48) { P = []; for (let i = 0; i < 48; i++) P.push(H[Math.floor(i * H.length / 48)]); }
+  const m = P.length;
+  let best = null, ba = -1;
+  for (let a = 0; a < m; a++) for (let b = a + 1; b < m; b++) for (let c = b + 1; c < m; c++) for (let d = c + 1; d < m; d++) {
+    const q = [P[a], P[b], P[c], P[d]], ar = quadArea(q);
+    if (ar > ba) { ba = ar; best = q; }
+  }
+  return best;
+}
+// Rekkefølge: øverst venstre, øverst høyre, nederst høyre, nederst venstre.
+function orderCorners(q) {
+  const s = [...q].sort((a, b) => (a.x + a.y) - (b.x + b.y));
+  const tl = s[0], br = s[3], rest = [s[1], s[2]];
+  const tr = rest[0].x - rest[0].y > rest[1].x - rest[1].y ? rest[0] : rest[1];
+  return [tl, tr, br, rest[0] === tr ? rest[1] : rest[0]];
 }
 
 export const defaultCorners = (w, h) => {
@@ -152,3 +222,4 @@ export function warp(src, sw, sh, corners, dw, dh) {
 
 // Skaler hjørner mellom to bildestørrelser (fra det lille analysebildet til originalen).
 export const scaleCorners = (c, k) => c.map((p) => ({ x: p.x * k, y: p.y * k }));
+

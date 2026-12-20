@@ -67,7 +67,8 @@ Web-app (PWA) uten byggesteg: rene HTML/CSS/JS-moduler. Åpne `index.html` via e
 
 ## Kvitteringer (v0.8)
 - Fanen Kvitteringer (bare for voksne): ta bilde med kameraet (lange kvitteringer i opptil 4 deler), eller velg fra galleriet.
-  Bildet krympes til 2000 px og lagres i `bilder/<husstand>/kvitteringer/` før det leses, så det er trygt selv om lesingen feiler.
+  Etter hvert bilde foreslås en ramme rundt kvitteringen (`js/crop.js`, på telefonen, uten AI). Hjørnene kan dras før bildet rettes opp.
+  «Bruk hele bildet» hopper over beskjæringen. Bildet krympes til 2000 px og lagres i `bilder/<husstand>/kvitteringer/` før det leses, så det er trygt selv om lesingen feiler.
 - Edge Function `supabase/functions/les-kvittering` leser butikk, dato, beløp, mva, betaling (inkl. siste 4 kortsifre),
   varelinjer med kategori og levetid, garanti og bytterett. Alt kan rettes i appen.
 - Reklamasjonsfrist regnes ut: 2 år, eller 5 år for ting med lang levetid. Søk i butikk, varer, tagger og beløp; filter på år og kategori.

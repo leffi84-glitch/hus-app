@@ -5,16 +5,22 @@ import {
   RECEIPT_CATEGORIES, PAYMENTS, categoryName, paymentName, fmtDate, fmtKr, claimDeadline, warrantyUntil, returnUntil,
   filterReceipts, receiptYears, searchText, applyReading, toCsv, toJson, photoFileName, makeZip, ZIP_README, MONTHS,
 } from './receipts.js';
+import { toGray, findReceipt, outputSize, warp, scaleCorners } from './crop.js';
 
 const COL = 'receipts';
 const MAX_PARTS = 4;   // lange kvitteringer kan tas i opptil fire deler
 const IMG_MAX = 2000;  // px på lengste side: små skrifttyper må kunne leses senere
+const SRC_MAX = 3200;  // originalen skaleres hit før beskjæring (nok for skarp tekst, sparer minne)
+const FIND_MAX = 400;  // kvitteringen letes etter i en liten kopi (raskt)
 
-// ctx: { db(), api(), me(), hhId(), esc, render(), toast(msg), shrinkImage(file, max), toBase64(blob), newId() }
+// ctx: { db(), api(), me(), hhId(), esc, render(), toast(msg), toBase64(blob), newId() }
 export function setupReceipts(ctx) {
   const { esc } = ctx;
   // pick: null = vanlig visning, Set = velger enkeltkvitteringer til eksport
-  const st = { sel: null, q: '', year: '', month: '', cat: '', parts: [], busy: '', pick: null };
+  // parts: ferdig beskårne deler [{ blob, url }]. crop: bildet som justeres nå. queue: bilder som venter på beskjæring.
+  const st = { sel: null, q: '', year: '', month: '', cat: '', parts: [], busy: '', pick: null, crop: null, queue: [] };
+  let cropSrc = null;    // ImageData for bildet som beskjæres (holdes utenfor st, det er stort)
+  let dragK = null;      // hjørnet som dras nå
   const isChild = () => ctx.me()?.role === 'child';
   const today = () => new Date().toISOString().slice(0, 10);
 
@@ -22,6 +28,7 @@ export function setupReceipts(ctx) {
   async function view() {
     if (isChild()) return '<p class="hint">Kvitteringene er bare for de voksne.</p>';
     if (!ctx.api()) return '<p class="hint">Kvitteringer trenger innlogging (Supabase), fordi bildene lagres og leses på serveren.</p>';
+    if (st.crop) return viewCrop();
     if (st.sel) return viewOne();
     const all = await ctx.db().list(COL);
     const list = filterReceipts(all, { q: '', year: st.year, month: st.month, category: st.cat });
@@ -34,7 +41,8 @@ export function setupReceipts(ctx) {
         <p class="muted small">Legg kvitteringen på et mørkt bord og ta bildet rett ovenfra. Lang kvittering? Ta den i flere deler.</p>
         <label class="primary wide file-btn">📷 ${n ? 'Ta neste del' : 'Ta bilde av kvittering'}<input type="file" id="rc-cam" accept="image/*" capture="environment" hidden></label>
         <label class="wide file-btn">Velg fra galleriet<input type="file" id="rc-file" accept="image/*" multiple hidden></label>
-        ${n ? `<p class="small">${n} ${n === 1 ? 'del' : 'deler'} klar. ${n < MAX_PARTS ? 'Ta en del til, eller lagre.' : ''}</p>
+        ${n ? `<div class="rc-parts">${st.parts.map((p, i) => `<img src="${p.url}" alt="Del ${i + 1}">`).join('')}</div>
+          <p class="small">${n} ${n === 1 ? 'del' : 'deler'} klar. ${n < MAX_PARTS ? 'Ta en del til, eller lagre.' : ''}</p>
           <div class="two"><button class="primary" data-act="rc-save" ${st.busy ? 'disabled' : ''}>Lagre og les</button>
           <button data-act="rc-cancel" ${st.busy ? 'disabled' : ''}>Avbryt</button></div>` : ''}
         <p class="small" id="rc-status" role="status">${esc(st.busy)}</p>
@@ -162,7 +170,7 @@ export function setupReceipts(ctx) {
     const id = ctx.newId();
     let rec;
     try {
-      const blobs = await Promise.all(files.map((f) => ctx.shrinkImage(f, IMG_MAX)));
+      const blobs = files.map((p) => p.blob);
       const photos = await Promise.all(blobs.map(async (blob, i) => {
         const path = await api.uploadImage(`${ctx.hhId()}/kvitteringer/${id}-${i}.jpg`, blob);
         try { (await caches.open('husapp-bilder')).put(new Request(`/_bilder/${path}`), new Response(blob, { headers: { 'Content-Type': 'image/jpeg' } })); } catch {}
@@ -172,7 +180,7 @@ export function setupReceipts(ctx) {
         id, photos, status: 'leser', store: '', date: today(), total: null, items: [], category: 'annet', tags: [],
         createdBy: ctx.me()?.userId, createdAt: Date.now(),
       });
-      st.parts = [];
+      clearParts();
     } catch (e) {
       st.busy = 'Klarte ikke å laste opp: ' + e.message; return ctx.render();
     }
@@ -224,6 +232,100 @@ export function setupReceipts(ctx) {
     st.sel = null; ctx.render();
   }
 
+  // ---------- beskjæring ----------
+  // Hvert nytt bilde vises med en foreslått ramme. Hjørnene kan dras før bildet rettes opp og legges til.
+  function clearParts() { st.parts.forEach((p) => URL.revokeObjectURL(p.url)); st.parts = []; }
+
+  async function nextCrop() {
+    const file = st.queue.shift();
+    if (!file) { ctx.render(); return; }
+    st.busy = 'Finner kvitteringen i bildet …'; ctx.render();
+    try {
+      const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      const k = Math.min(1, SRC_MAX / Math.max(bmp.width, bmp.height));
+      const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+      const big = canvas(w, h); big.getContext('2d').drawImage(bmp, 0, 0, w, h);
+      cropSrc = big.getContext('2d').getImageData(0, 0, w, h);
+      const ks = Math.min(1, FIND_MAX / Math.max(w, h));
+      const sw = Math.round(w * ks), sh = Math.round(h * ks);
+      const small = canvas(sw, sh); small.getContext('2d').drawImage(big, 0, 0, sw, sh);
+      const { corners, found } = findReceipt(toGray(small.getContext('2d').getImageData(0, 0, sw, sh).data, sw, sh), sw, sh);
+      const blob = await new Promise((res) => big.toBlob(res, 'image/jpeg', 0.85));
+      st.crop = { w, h, url: URL.createObjectURL(blob), found, corners: scaleCorners(corners, 1 / ks).map((c) => ({ x: Math.min(w, c.x), y: Math.min(h, c.y) })) };
+      st.busy = '';
+    } catch (e) {
+      st.busy = 'Klarte ikke å åpne bildet: ' + e.message;
+    }
+    ctx.render(); scrollTo(0, 0);
+  }
+  const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
+
+  async function finishCrop(corners) {
+    const c = st.crop;
+    st.busy = 'Retter opp bildet …'; setCropStatus();
+    await new Promise((r) => setTimeout(r, 20)); // la teksten vises før det tunge arbeidet
+    const { w, h } = outputSize(corners, IMG_MAX);
+    const out = canvas(w, h);
+    out.getContext('2d').putImageData(new ImageData(warp(cropSrc.data, c.w, c.h, corners, w, h), w, h), 0, 0);
+    const blob = await new Promise((res) => out.toBlob(res, 'image/jpeg', 0.85));
+    st.parts.push({ blob, url: URL.createObjectURL(blob) });
+    URL.revokeObjectURL(c.url); st.crop = null; cropSrc = null; st.busy = '';
+    nextCrop();
+  }
+  const setCropStatus = () => { const el = document.getElementById('rc-crop-status'); if (el) el.textContent = st.busy; };
+
+  function viewCrop() {
+    const { w, h, url, corners, found } = st.crop;
+    const r = Math.max(w, h) * 0.025;
+    return `<section class="card rc-crop">
+      <h3>Juster rammen</h3>
+      <p class="muted small">${found ? 'Dra i hjørnene hvis rammen ikke treffer kanten av kvitteringen.'
+        : 'Fant ikke kvitteringen automatisk. Dra de fire hjørnene ut til kantene av kvitteringen.'}${st.queue.length ? ` (${st.queue.length} bilde${st.queue.length === 1 ? '' : 'r'} til etter dette)` : ''}</p>
+      <svg id="rc-crop" viewBox="0 0 ${w} ${h}" style="aspect-ratio:${w}/${h}">
+        <image href="${url}" width="${w}" height="${h}"/>
+        <path class="rc-shade" fill-rule="evenodd" d="${shadePath(corners, w, h)}"/>
+        <polygon class="rc-frame" points="${corners.map((c) => `${c.x},${c.y}`).join(' ')}" style="stroke-width:${r / 4}"/>
+        ${corners.map((c, k) => `<circle class="rc-handle" data-k="${k}" cx="${c.x}" cy="${c.y}" r="${r}" style="stroke-width:${r / 4}"/>`).join('')}
+      </svg>
+      <p class="small" id="rc-crop-status" role="status">${esc(st.busy)}</p>
+      <div class="two"><button class="primary" data-act="rc-crop-ok">Bruk rammen</button><button data-act="rc-crop-full">Bruk hele bildet</button></div>
+      <button class="wide danger-soft" data-act="rc-crop-cancel">Forkast bildet</button>
+    </section>`;
+  }
+  const shadePath = (c, w, h) => `M0 0H${w}V${h}H0Z M${c.map((p) => `${p.x} ${p.y}`).join(' L')}Z`;
+
+  // Dra hjørner (mus og finger). Nærmeste hjørne tas, så man ikke må treffe sirkelen nøyaktig.
+  function svgPoint(svg, e) {
+    const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+    return { x: Math.max(0, Math.min(st.crop.w, pt.x)), y: Math.max(0, Math.min(st.crop.h, pt.y)) };
+  }
+  document.addEventListener('pointerdown', (e) => {
+    const svg = e.target.closest?.('#rc-crop');
+    if (!svg || !st.crop) return;
+    const p = svgPoint(svg, e);
+    const d = st.crop.corners.map((c) => Math.hypot(c.x - p.x, c.y - p.y));
+    const k = d.indexOf(Math.min(...d));
+    if (d[k] > Math.max(st.crop.w, st.crop.h) * 0.2) return;
+    dragK = k; svg.setPointerCapture(e.pointerId); e.preventDefault();
+    moveCorner(svg, p);
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (dragK === null || !st.crop) return;
+    const svg = document.getElementById('rc-crop');
+    if (svg) moveCorner(svg, svgPoint(svg, e));
+  });
+  const endDrag = () => { dragK = null; };
+  document.addEventListener('pointerup', endDrag);
+  document.addEventListener('pointercancel', endDrag);
+  function moveCorner(svg, p) {
+    const c = st.crop.corners;
+    c[dragK] = p;
+    svg.querySelector('.rc-frame').setAttribute('points', c.map((q) => `${q.x},${q.y}`).join(' '));
+    svg.querySelector('.rc-shade').setAttribute('d', shadePath(c, st.crop.w, st.crop.h));
+    const h = svg.querySelector(`.rc-handle[data-k="${dragK}"]`);
+    h.setAttribute('cx', p.x); h.setAttribute('cy', p.y);
+  }
+
   // ---------- eksport ----------
   const setStatus = () => { const el = document.querySelector('[data-fmt=zip] ~ p[role=status]'); if (el) el.textContent = st.exportBusy || ''; };
   async function exportFile(fmt) {
@@ -272,7 +374,10 @@ export function setupReceipts(ctx) {
     if (!act?.startsWith('rc-')) return false;
     if (act === 'rc-open') { st.sel = t.dataset.id; st.busy = ''; ctx.render(); scrollTo(0, 0); }
     if (act === 'rc-back') { st.sel = null; st.busy = ''; ctx.render(); }
-    if (act === 'rc-cancel') { st.parts = []; st.busy = ''; ctx.render(); }
+    if (act === 'rc-cancel') { clearParts(); st.busy = ''; ctx.render(); }
+    if (act === 'rc-crop-ok') await finishCrop(st.crop.corners);
+    if (act === 'rc-crop-full') { const { w, h } = st.crop; await finishCrop([{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }]); }
+    if (act === 'rc-crop-cancel') { URL.revokeObjectURL(st.crop.url); st.crop = null; cropSrc = null; nextCrop(); }
     if (act === 'rc-save') await save();
     if (act === 'rc-pick-on') { st.pick = new Set(); ctx.render(); }
     if (act === 'rc-pick-off') { st.pick = null; ctx.render(); }
@@ -297,11 +402,9 @@ export function setupReceipts(ctx) {
   }
 
   async function onChange(t) {
-    if (t.id === 'rc-cam' && t.files.length) {
-      st.parts = [...st.parts, t.files[0]].slice(0, MAX_PARTS); st.busy = ''; ctx.render(); return true;
-    }
-    if (t.id === 'rc-file' && t.files.length) {
-      st.parts = [...st.parts, ...t.files].slice(0, MAX_PARTS); st.busy = ''; ctx.render(); return true;
+    if ((t.id === 'rc-cam' || t.id === 'rc-file') && t.files.length) {
+      st.queue = [...t.files].slice(0, MAX_PARTS - st.parts.length); st.busy = ''; t.value = '';
+      nextCrop(); return true;
     }
     if (t.id === 'rc-year') { st.year = t.value; if (!t.value) st.month = ''; ctx.render(); return true; }
     if (t.id === 'rc-month') { st.month = t.value; ctx.render(); return true; }

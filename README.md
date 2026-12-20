@@ -12,7 +12,7 @@ Web-app (PWA) uten byggesteg: rene HTML/CSS/JS-moduler. Åpne `index.html` via e
   endringer uten nett ligger i kø og sendes når nettet er tilbake. Siste endring vinner.
 - `js/config.js` – Supabase-URL og publishable key. Tomme = kun lokal modus.
 - `supabase/schema.sql` – tabeller og tilgangsregler. Kjøres i SQL Editor.
-- `tests/` – `node tests/logic.test.mjs` og `node tests/sync.test.mjs`
+- `tests/` – `node tests/<navn>.test.mjs` (logic, sync, calendar, house, receipts)
 - `js/import-kostholdsplan.js` – leser en opplastet Kostholdsplan.html (oppskrifter i tre kalorinivåer + 13 ukeplaner).
   Innholdet lagres bare i husstandens database, aldri i repoet.
 - `js/app.js` – skjermene: Meny, Handleliste, Oppskrifter, Innstillinger
@@ -64,6 +64,16 @@ Web-app (PWA) uten byggesteg: rene HTML/CSS/JS-moduler. Åpne `index.html` via e
 - Kalenderlenke (v0.7): Innstillinger → «Se avtalene i Outlook» lager en hemmelig kode (`settings/calendar.feedToken`).
   Edge Function `supabase/functions/kalender-feed` gir avtalene + tømming som iCal på
   `/functions/v1/kalender-feed/<kode>.ics`. Oppsett: kjør `04-kalender-feed.sql`, deploy `kalender-feed`, slå AV Verify JWT.
+
+## Kvitteringer (v0.8)
+- Fanen Kvitteringer (bare for voksne): ta bilde med kameraet (lange kvitteringer i opptil 4 deler), eller velg fra galleriet.
+  Bildet krympes til 2000 px og lagres i `bilder/<husstand>/kvitteringer/` før det leses, så det er trygt selv om lesingen feiler.
+- Edge Function `supabase/functions/les-kvittering` leser butikk, dato, beløp, mva, betaling (inkl. siste 4 kortsifre),
+  varelinjer med kategori og levetid, garanti og bytterett. Alt kan rettes i appen.
+- Reklamasjonsfrist regnes ut: 2 år, eller 5 år for ting med lang levetid. Søk i butikk, varer, tagger og beløp; filter på år og kategori.
+- Eksport: CSV (én rad per vare, semikolon/desimalkomma for Excel) og JSON, valgfritt med 7-dagers lenker til bildene. Logikk i `js/receipts.js`.
+- Oppsett: kjør `supabase/05-kvitteringer.sql` i SQL Editor, og deploy `les-kvittering` (Via Editor, navnet før Deploy, Verify JWT på).
+  Bruker samme `ANTHROPIC_API_KEY`.
 
 ## Ikke med ennå
 - Bytte avdeling på varer man legger til selv

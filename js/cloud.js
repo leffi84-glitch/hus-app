@@ -87,6 +87,32 @@ export class CloudApi {
     return j.recipe;
   }
 
+  // Les en kvittering fra bilder med Edge Function «les-kvittering» (Claude).
+  async readReceipt(images) {
+    const res = await fetch(`${this.url}/functions/v1/les-kvittering`, {
+      method: 'POST', body: JSON.stringify({ images }),
+      headers: { apikey: this.key, Authorization: `Bearer ${await this._token()}`, 'Content-Type': 'application/json' },
+    }).catch(() => { throw new Error(navigator.onLine === false ? norskFeil('failed to fetch')
+      : 'Fikk ikke svar fra funksjonen «les-kvittering». Sjekk at den er lagt inn (deployet) i Supabase under Edge Functions.'); });
+    const j = await res.json().catch(() => ({}));
+    if (res.status === 404) throw new Error('Kvitteringslesing er ikke satt opp ennå (funksjonen «les-kvittering» mangler i Supabase).');
+    if (!res.ok || !j.receipt) throw new Error(j.error || `Feil ${res.status}`);
+    return j.receipt;
+  }
+
+  // Midlertidige lenker til private bilder (brukes i eksporten). Gir { sti: url }.
+  async signImages(paths, expiresIn = 7 * 24 * 3600) {
+    if (!paths.length) return {};
+    const res = await fetch(`${this.url}/storage/v1/object/sign/bilder`, {
+      method: 'POST', body: JSON.stringify({ expiresIn, paths }),
+      headers: { apikey: this.key, Authorization: `Bearer ${await this._token()}`, 'Content-Type': 'application/json' },
+    });
+    if (!res.ok) throw new Error(`Klarte ikke å lage lenker (${res.status})`);
+    const out = {};
+    for (const x of await res.json()) if (x.signedURL) out[x.path] = `${this.url}/storage/v1${x.signedURL}`;
+    return out;
+  }
+
   // Slett bilder fra lagringen (f.eks. gamle kjøleskapsbilder).
   async deleteImages(paths) {
     if (!paths.length) return;

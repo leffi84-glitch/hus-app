@@ -1,0 +1,282 @@
+// Kvitteringer: skjermene (liste, ny kvittering med kamera, detaljer og eksport).
+// app.js kaller setupReceipts(ctx) én gang og bruker funksjonene som returneres.
+// Bare voksne ser kvitteringene; det håndheves også i databasen (supabase/05-kvitteringer.sql).
+import {
+  RECEIPT_CATEGORIES, PAYMENTS, categoryName, paymentName, fmtDate, fmtKr, claimDeadline, warrantyUntil, returnUntil,
+  filterReceipts, receiptYears, searchText, applyReading, toCsv, toJson,
+} from './receipts.js';
+
+const COL = 'receipts';
+const MAX_PARTS = 4;   // lange kvitteringer kan tas i opptil fire deler
+const IMG_MAX = 2000;  // px på lengste side: små skrifttyper må kunne leses senere
+
+// ctx: { db(), api(), me(), hhId(), esc, render(), toast(msg), shrinkImage(file, max), toBase64(blob), newId() }
+export function setupReceipts(ctx) {
+  const { esc } = ctx;
+  const st = { sel: null, q: '', year: '', cat: '', parts: [], busy: '', links: false };
+  const isChild = () => ctx.me()?.role === 'child';
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  // ---------- liste ----------
+  async function view() {
+    if (isChild()) return '<p class="hint">Kvitteringene er bare for de voksne.</p>';
+    if (!ctx.api()) return '<p class="hint">Kvitteringer trenger innlogging (Supabase), fordi bildene lagres og leses på serveren.</p>';
+    if (st.sel) return viewOne();
+    const all = await ctx.db().list(COL);
+    const list = filterReceipts(all, { q: '', year: st.year, category: st.cat });
+    const years = receiptYears(all);
+    const n = st.parts.length;
+    return `
+      <section class="card">
+        <h3>Ny kvittering</h3>
+        <p class="muted small">Legg kvitteringen på et mørkt bord og ta bildet rett ovenfra. Lang kvittering? Ta den i flere deler.</p>
+        <label class="primary wide file-btn">📷 ${n ? 'Ta neste del' : 'Ta bilde av kvittering'}<input type="file" id="rc-cam" accept="image/*" capture="environment" hidden></label>
+        <label class="wide file-btn">Velg fra galleriet<input type="file" id="rc-file" accept="image/*" multiple hidden></label>
+        ${n ? `<p class="small">${n} ${n === 1 ? 'del' : 'deler'} klar. ${n < MAX_PARTS ? 'Ta en del til, eller lagre.' : ''}</p>
+          <div class="two"><button class="primary" data-act="rc-save" ${st.busy ? 'disabled' : ''}>Lagre og les</button>
+          <button data-act="rc-cancel" ${st.busy ? 'disabled' : ''}>Avbryt</button></div>` : ''}
+        <p class="small" id="rc-status" role="status">${esc(st.busy)}</p>
+      </section>
+      <input type="search" id="rc-q" placeholder="Søk i butikk, varer, tagger, beløp …" value="${esc(st.q)}" autocomplete="off">
+      <div class="two rc-filter">
+        <select id="rc-year" aria-label="År"><option value="">Alle år</option>${years.map((y) => `<option ${y === st.year ? 'selected' : ''}>${y}</option>`).join('')}</select>
+        <select id="rc-cat" aria-label="Kategori"><option value="">Alle kategorier</option>${RECEIPT_CATEGORIES.map((c) =>
+          `<option value="${c.id}" ${c.id === st.cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      </div>
+      <p class="muted small" id="rc-count"></p>
+      ${list.length ? `<ul class="rc-list">${list.map(row).join('')}</ul>`
+        : `<p class="hint">${all.length ? 'Ingen kvitteringer passer.' : 'Ingen kvitteringer ennå. Ta bilde av den første!'}</p>`}
+      ${all.length ? `<section class="card">
+        <h3>Eksport til regnskap</h3>
+        <p class="muted small">Lager en fil med kvitteringene som vises over (år, kategori og søk). CSV har én rad per vare og kan åpnes i Excel
+          eller gis til Claude sammen med bankutskriften. JSON har alt.</p>
+        <label class="radio"><input type="checkbox" id="rc-links" ${st.links ? 'checked' : ''}> Ta med lenker til bildene (virker i 7 dager)</label>
+        <div class="two"><button data-act="rc-export" data-fmt="csv">Last ned CSV</button><button data-act="rc-export" data-fmt="json">Last ned JSON</button></div>
+      </section>` : ''}`;
+  }
+
+  function row(r) {
+    const claim = claimDeadline(r);
+    const active = claim && claim.until >= today();
+    return `<li class="card rc-row" data-act="rc-open" data-id="${esc(r.id)}" data-text="${esc(searchText(r))}" data-total="${+r.total || 0}">
+      ${r.photos?.[0] ? `<img data-photo="${esc(r.photos[0])}" alt="">` : '<span class="rc-noimg">🧾</span>'}
+      <div class="rc-main">
+        <b>${esc(r.store || (r.status === 'leser' ? 'Leser …' : 'Ukjent butikk'))}</b>
+        <span class="muted small">${esc(fmtDate(r.date))}${r.summary ? ' · ' + esc(r.summary) : ''}</span>
+        <span class="tags"><span class="tag">${esc(categoryName(r.category))}</span>
+          ${active ? `<span class="tag rc-claim">Reklamasjon til ${esc(fmtDate(claim.until))}</span>` : ''}
+          ${r.status === 'feil' ? '<span class="tag rc-err">Ikke lest</span>' : ''}</span>
+      </div>
+      <b class="rc-sum">${esc(fmtKr(r.total))}</b>
+    </li>`;
+  }
+
+  // Søk filtrerer lista mens man skriver, uten å tegne siden på nytt (så tastaturet blir stående).
+  function applySearch() {
+    const words = st.q.toLowerCase().split(/\s+/).filter(Boolean);
+    let n = 0, sum = 0;
+    document.querySelectorAll('.rc-row').forEach((li) => {
+      const show = words.every((w) => li.dataset.text.includes(w));
+      li.hidden = !show;
+      if (show) { n++; sum += +li.dataset.total; }
+    });
+    const c = document.getElementById('rc-count');
+    if (c) c.textContent = n ? `${n} ${n === 1 ? 'kvittering' : 'kvitteringer'} · ${fmtKr(sum)}` : '';
+  }
+  document.addEventListener('input', (e) => {
+    if (e.target.id === 'rc-q') { st.q = e.target.value; applySearch(); }
+  });
+
+  // ---------- én kvittering ----------
+  async function viewOne() {
+    const r = await ctx.db().get(COL, st.sel);
+    if (!r) { st.sel = null; return view(); }
+    const claim = claimDeadline(r), warr = warrantyUntil(r), ret = returnUntil(r);
+    const opt = (list, cur) => list.map((x) => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+    const itemsSum = (r.items || []).reduce((a, i) => a + (+i.amount || 0), 0);
+    return `
+      <button class="link" data-act="rc-back">‹ Alle kvitteringer</button>
+      <div class="rc-photos">${(r.photos || []).map((p) => `<img data-photo="${esc(p)}" data-act="rc-zoom" alt="Kvittering">`).join('')}</div>
+      ${r.status === 'leser' ? '<p class="small">Leser kvitteringen …</p>' : ''}
+      ${r.status === 'feil' ? `<p class="error">Ble ikke lest: ${esc(r.readError || 'ukjent feil')}</p>` : ''}
+      <section class="card rc-dates">
+        ${claim ? `<p>🛡️ Reklamasjon til <b>${esc(fmtDate(claim.until))}</b> <span class="muted small">(${claim.years} år)</span></p>` : ''}
+        ${warr ? `<p>📄 Garanti til <b>${esc(fmtDate(warr))}</b></p>` : ''}
+        ${ret ? `<p>↩️ Bytterett til <b>${esc(fmtDate(ret))}</b></p>` : ''}
+        ${!claim && !warr && !ret ? '<p class="muted small">Ingen frister å følge med på (forbruksvarer).</p>' : ''}
+      </section>
+      <form id="rc-form" class="card recipe-form">
+        <label>Butikk <input name="store" value="${esc(r.store || '')}"></label>
+        <div class="two">
+          <label>Dato <input type="date" name="date" value="${esc(r.date || '')}"></label>
+          <label>Totalt (kr) <input name="total" inputmode="decimal" value="${r.total ?? ''}"></label>
+        </div>
+        <div class="two">
+          <label>Betaling <select name="payment">${opt(PAYMENTS, r.payment || 'ukjent')}</select></label>
+          <label>Kort (siste 4) <input name="cardLast4" inputmode="numeric" maxlength="4" value="${esc(r.cardLast4 || '')}"></label>
+        </div>
+        <label>Kategori <select name="category">${opt(RECEIPT_CATEGORIES, r.category || 'annet')}</select></label>
+        <label>Tagger (komma mellom) <input name="tags" value="${esc((r.tags || []).join(', '))}" placeholder="f.eks. jul, hytta, garanti"></label>
+        <div class="two">
+          <label>Garanti (mnd) <input name="warrantyMonths" inputmode="numeric" value="${r.warrantyMonths ?? ''}"></label>
+          <label>Bytterett (dager) <input name="returnDays" inputmode="numeric" value="${r.returnDays ?? ''}"></label>
+        </div>
+        <label>Notat <textarea name="note" rows="2" placeholder="f.eks. serienummer, hvem det var til">${esc(r.note || '')}</textarea></label>
+        ${(r.items || []).length ? `<h4>Varer</h4><ul class="rc-items">${r.items.map((i, k) => `<li>
+          <span>${esc(i.name)}${i.qty && i.qty !== 1 ? ` <span class="muted small">× ${esc(String(i.qty).replace('.', ','))}</span>` : ''}</span>
+          <b>${esc(fmtKr(i.amount))}</b>
+          <select name="itemCat" data-k="${k}" aria-label="Kategori for ${esc(i.name)}">${opt(RECEIPT_CATEGORIES, i.category)}</select>
+          <select name="itemLife" data-k="${k}" aria-label="Varighet">${opt([{ id: 'forbruk', name: 'Forbruk' }, { id: 'vanlig', name: 'Varig (2 år)' }, { id: 'lang', name: 'Lang levetid (5 år)' }], i.lifespan)}</select>
+        </li>`).join('')}</ul>
+        ${r.total != null && Math.abs(itemsSum - r.total) >= 0.01 ? `<p class="muted small">Varene summerer til ${esc(fmtKr(itemsSum))}. Differansen (rabatt, pant, avrunding) føres på hovedkategorien i eksporten.</p>` : ''}` : ''}
+        <button class="primary wide">Lagre</button>
+        <p class="error" role="alert"></p>
+      </form>
+      <button class="wide" data-act="rc-reread" ${st.busy ? 'disabled' : ''}>Les kvitteringen på nytt</button>
+      <p class="small" role="status">${esc(st.busy)}</p>
+      <button class="wide danger" data-act="rc-del" data-id="${esc(r.id)}">Slett kvittering</button>`;
+  }
+
+  // ---------- lagre og lese ----------
+  // Bildene lastes opp først. Da er kvitteringen trygg selv om lesingen feiler (kan leses på nytt senere).
+  async function save() {
+    const files = st.parts;
+    if (!files.length) return;
+    const api = ctx.api();
+    if (!navigator.onLine) { st.busy = 'Du er uten nett. Kvitteringen må lastes opp når du har nett.'; return ctx.render(); }
+    st.busy = 'Laster opp …'; ctx.render();
+    const id = ctx.newId();
+    let rec;
+    try {
+      const blobs = await Promise.all(files.map((f) => ctx.shrinkImage(f, IMG_MAX)));
+      const photos = await Promise.all(blobs.map(async (blob, i) => {
+        const path = await api.uploadImage(`${ctx.hhId()}/kvitteringer/${id}-${i}.jpg`, blob);
+        try { (await caches.open('husapp-bilder')).put(new Request(`/_bilder/${path}`), new Response(blob, { headers: { 'Content-Type': 'image/jpeg' } })); } catch {}
+        return path;
+      }));
+      rec = await ctx.db().put(COL, {
+        id, photos, status: 'leser', store: '', date: today(), total: null, items: [], category: 'annet', tags: [],
+        createdBy: ctx.me()?.userId, createdAt: Date.now(),
+      });
+      st.parts = [];
+    } catch (e) {
+      st.busy = 'Klarte ikke å laste opp: ' + e.message; return ctx.render();
+    }
+    st.busy = 'Leser kvitteringen … (tar gjerne 20–60 sekunder)'; ctx.render();
+    await read(rec);
+  }
+
+  async function read(rec) {
+    try {
+      const images = await Promise.all(rec.photos.map(async (p) => {
+        let blob = null;
+        try { blob = await (await caches.open('husapp-bilder')).match(new Request(`/_bilder/${p}`)).then((x) => x?.blob()); } catch {}
+        blob ||= await ctx.api().downloadImage(p);
+        return { media_type: 'image/jpeg', data: await ctx.toBase64(blob) };
+      }));
+      const x = await ctx.api().readReceipt(images);
+      const cur = (await ctx.db().get(COL, rec.id)) || rec;
+      await ctx.db().put(COL, applyReading(cur, x));
+      st.busy = '';
+      st.sel = rec.id; // vis resultatet så det kan sjekkes
+    } catch (e) {
+      const cur = (await ctx.db().get(COL, rec.id)) || rec;
+      await ctx.db().put(COL, { ...cur, status: 'feil', readError: e.message });
+      st.busy = 'Bildet er lagret, men ble ikke lest: ' + e.message;
+    }
+    ctx.render(); scrollTo(0, 0);
+  }
+
+  async function saveForm(form) {
+    const fd = new FormData(form);
+    const r = await ctx.db().get(COL, st.sel);
+    const items = (r.items || []).map((i, k) => ({
+      ...i,
+      category: form.querySelector(`select[name=itemCat][data-k="${k}"]`)?.value || i.category,
+      lifespan: form.querySelector(`select[name=itemLife][data-k="${k}"]`)?.value || i.lifespan,
+    }));
+    const num = (v) => { const s = String(v || '').replace(/\s/g, '').replace(',', '.'); return s === '' || Number.isNaN(+s) ? null : +s; };
+    await ctx.db().put(COL, {
+      ...r, items,
+      store: fd.get('store').trim(), date: fd.get('date') || null, total: num(fd.get('total')),
+      payment: fd.get('payment'), cardLast4: fd.get('cardLast4').trim() || null, category: fd.get('category'),
+      tags: [...new Set(fd.get('tags').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean))],
+      warrantyMonths: num(fd.get('warrantyMonths')), returnDays: num(fd.get('returnDays')),
+      note: fd.get('note').trim(), status: r.status === 'leser' ? 'lest' : r.status, edited: true,
+    });
+    ctx.toast('Kvitteringen er lagret');
+    st.sel = null; ctx.render();
+  }
+
+  // ---------- eksport ----------
+  async function exportFile(fmt) {
+    const all = await ctx.db().list(COL);
+    const list = filterReceipts(all, { q: st.q, year: st.year, category: st.cat });
+    if (!list.length) return ctx.toast('Ingen kvitteringer å eksportere');
+    let links = {};
+    if (st.links) {
+      try { links = await ctx.api().signImages(list.flatMap((r) => r.photos || [])); }
+      catch (e) { ctx.toast('Lenkene ble ikke med: ' + e.message); }
+    }
+    const name = `kvitteringer-${st.year || 'alle'}${st.cat ? '-' + st.cat : ''}-${today()}.${fmt}`;
+    const text = fmt === 'csv' ? toCsv(list, links) : toJson(list, links);
+    const type = fmt === 'csv' ? 'text/csv' : 'application/json';
+    const file = new File([text], name, { type });
+    // På mobil: del-menyen (lagre i Filer, send på e-post …). På PC: vanlig nedlasting.
+    if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file); a.download = name;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
+  // ---------- hendelser (returnerer true hvis hendelsen er håndtert her) ----------
+  async function onClick(t) {
+    const act = t.dataset.act;
+    if (!act?.startsWith('rc-')) return false;
+    if (act === 'rc-open') { st.sel = t.dataset.id; st.busy = ''; ctx.render(); scrollTo(0, 0); }
+    if (act === 'rc-back') { st.sel = null; st.busy = ''; ctx.render(); }
+    if (act === 'rc-cancel') { st.parts = []; st.busy = ''; ctx.render(); }
+    if (act === 'rc-save') await save();
+    if (act === 'rc-zoom') t.classList.toggle('zoom');
+    if (act === 'rc-export') await exportFile(t.dataset.fmt);
+    if (act === 'rc-reread') {
+      const r = await ctx.db().get(COL, st.sel);
+      st.busy = 'Leser kvitteringen … (tar gjerne 20–60 sekunder)'; ctx.render();
+      await read(r);
+    }
+    if (act === 'rc-del') {
+      // To trykk i stedet for confirm(), som ikke virker overalt.
+      if (!t.dataset.armed) { t.dataset.armed = '1'; t.textContent = 'Trykk igjen for å slette kvitteringen og bildet'; return true; }
+      const r = await ctx.db().get(COL, t.dataset.id);
+      await ctx.db().remove(COL, t.dataset.id);
+      ctx.api().deleteImages(r?.photos || []).catch(() => {});
+      st.sel = null; ctx.render();
+    }
+    return true;
+  }
+
+  async function onChange(t) {
+    if (t.id === 'rc-cam' && t.files.length) {
+      st.parts = [...st.parts, t.files[0]].slice(0, MAX_PARTS); st.busy = ''; ctx.render(); return true;
+    }
+    if (t.id === 'rc-file' && t.files.length) {
+      st.parts = [...st.parts, ...t.files].slice(0, MAX_PARTS); st.busy = ''; ctx.render(); return true;
+    }
+    if (t.id === 'rc-year') { st.year = t.value; ctx.render(); return true; }
+    if (t.id === 'rc-cat') { st.cat = t.value; ctx.render(); return true; }
+    if (t.id === 'rc-links') { st.links = t.checked; return true; }
+    if (t.id === 'rc-q') return true;
+    return !!t.closest?.('#rc-form');
+  }
+
+  async function onSubmit(form) {
+    if (form.id !== 'rc-form') return false;
+    await saveForm(form);
+    return true;
+  }
+
+  return { view, onClick, onChange, onSubmit, afterRender: () => document.getElementById('rc-count') && applySearch() };
+}

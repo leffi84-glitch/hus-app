@@ -61,3 +61,22 @@ assert(ok, 'ZIP kan åpnes, riktige navn og innhold (CRC ok)');
 const ml = [{ id: 'n', date: '2026-11-30' }, { id: 'd', date: '2026-12-01' }, { id: 'o', date: '2025-12-24' }];
 assert(eq(filterReceipts(ml, { year: '2026', month: '12' }).map((r) => r.id), ['d']), 'måned innenfor år');
 assert(eq(filterReceipts(ml, { month: '12' }).map((r) => r.id), ['d', 'n', 'o']), 'måned uten år filtrerer ikke');
+
+// ---------- gjelder, jobb, lagret av ----------
+{
+  const { forWhomName, searchText, CSV_HEADER } = await import('../js/receipts.js');
+  const people = { voksen1: 'Leif André', barn: 'Leah' };
+  const r = { id: 'w1', store: 'Rema', date: '2026-12-01', total: 100, forWhom: 'barn', work: true, createdByName: 'stina', items: [] };
+  assert(forWhomName(r, people) === 'Leah', 'gjelder-navn fra husstanden');
+  assert(forWhomName({ forWhom: 'felles' }, people) === 'Felles', 'felles');
+  assert(forWhomName({}, people) === '', 'ikke valgt');
+  const rows = toCsv([r], {}, people).replace('\ufeff', '').trim().split('\r\n').map((l) => l.split(';'));
+  const col = (n) => rows[1][CSV_HEADER.indexOf(n)];
+  assert(rows[0].length === CSV_HEADER.length && rows[1].length === CSV_HEADER.length, 'like mange kolonner');
+  assert(col('Gjelder') === 'Leah' && col('Jobb/refunderes') === 'ja' && col('Lagret av') === 'stina', 'nye CSV-kolonner');
+  assert(toCsv([{ ...r, work: false }], {}, people).includes(';nei;'), 'jobb nei');
+  const jj = JSON.parse(toJson([r], {}, people)).receipts[0];
+  assert(jj.forWhom === 'Leah' && jj.work === true && jj.savedBy === 'stina', 'nye JSON-felt');
+  assert(searchText(r, people).includes('leah') && searchText(r, people).includes('jobb'), 'søk på gjelder og jobb');
+  console.log('ok gjelder/jobb/lagret av');
+}

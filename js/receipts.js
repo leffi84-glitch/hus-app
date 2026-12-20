@@ -6,6 +6,7 @@
 //   payment: 'kort'|'vipps'|'kontant'|'kreditt'|'faktura'|'gavekort'|'annet'|'ukjent', cardLast4,
 //   items: [{ name, qty, amount, category, lifespan: 'forbruk'|'vanlig'|'lang' }],
 //   category, tags: [], summary, note, warrantyMonths, returnDays, createdBy, createdAt }
+//   + createdByName (hvem som lagret), forWhom (medlem-id i husstanden eller 'felles'), work (jobb/refunderes)
 
 // Kategoriene er laget for et privat årsregnskap. Rekkefølgen er den som vises i appen.
 export const RECEIPT_CATEGORIES = [
@@ -85,9 +86,17 @@ export function splitByCategory(r) {
 }
 const round2 = (n) => Math.round(n * 100) / 100;
 
+// ---------- hvem ----------
+// people: { medlem-id: navn } fra husstanden. 'felles' = hele husstanden.
+export function forWhomName(r, people = {}) {
+  if (!r.forWhom) return '';
+  return r.forWhom === 'felles' ? 'Felles' : people[r.forWhom] || r.forWhom;
+}
+
 // ---------- søk og filter ----------
-export function searchText(r) {
+export function searchText(r, people = {}) {
   return [r.store, r.summary, r.note, categoryName(r.category), paymentName(r.payment), r.cardLast4,
+    forWhomName(r, people), r.createdByName, r.work ? 'jobb refunderes' : '',
     ...(r.tags || []), ...(r.items || []).map((i) => i.name), fmtDate(r.date), r.total != null ? String(r.total).replace('.', ',') : '']
     .filter(Boolean).join(' ').toLowerCase();
 }
@@ -131,10 +140,10 @@ export function applyReading(rec, x) {
 // links: { sti: filnavn } – i ZIP-eksporten peker «Bilde» på fila i mappa bilder/.
 export const CSV_HEADER = ['Dato', 'Butikk', 'Org.nr', 'Vare', 'Antall', 'Beløp', 'Kategori', 'Varighet',
   'Kvittering totalt', 'Betaling', 'Kort (siste 4)', 'Tagger', 'Reklamasjon til', 'Garanti til', 'Bytterett til',
-  'Notat', 'Kvittering-id', 'Bilde'];
+  'Gjelder', 'Jobb/refunderes', 'Lagret av', 'Notat', 'Kvittering-id', 'Bilde'];
 const LIFESPAN = { forbruk: 'forbruksvare', vanlig: 'vanlig (2 år)', lang: 'lang levetid (5 år)' };
 
-export function toCsv(list, links = {}) {
+export function toCsv(list, links = {}, people = {}) {
   const num = (n) => (n == null || n === '' ? '' : String(round2(+n)).replace('.', ','));
   const cell = (v) => { const s = String(v ?? ''); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const rows = [CSV_HEADER];
@@ -143,7 +152,8 @@ export function toCsv(list, links = {}) {
     const common = (name, qty, amount, cat, life) => [
       r.date || '', r.store || '', r.orgNr || '', name, qty ?? '', num(amount), categoryName(cat), LIFESPAN[life] || '',
       num(r.total), paymentName(r.payment), r.cardLast4 || '', (r.tags || []).join(', '),
-      claim?.until || '', warrantyUntil(r) || '', returnUntil(r) || '', r.note || '', r.id,
+      claim?.until || '', warrantyUntil(r) || '', returnUntil(r) || '',
+      forWhomName(r, people), r.work ? 'ja' : 'nei', r.createdByName || '', r.note || '', r.id,
       (r.photos || []).map((p) => links[p] || p).join(' '),
     ];
     const items = r.items || [];
@@ -156,14 +166,16 @@ export function toCsv(list, links = {}) {
 }
 
 // JSON med alle felt, frister regnet ut, og filnavnet til bildene i ZIP-en.
-export function toJson(list, links = {}) {
+export function toJson(list, links = {}, people = {}) {
   return JSON.stringify({
     exported: new Date().toISOString(),
-    note: 'Kvitteringer fra Hus-appen. Beløp i kroner inkl. mva. Varelinjer har kategori; «splitt» summerer per kategori.',
+    note: 'Kvitteringer fra Hus-appen. Beløp i kroner inkl. mva. Varelinjer har kategori; «split» summerer per kategori. '
+      + '«forWhom» er hvem kjøpet gjelder. «work: true» betyr jobbutgift som refunderes (reiseregning) og skal ikke med i det private regnskapet.',
     categories: Object.fromEntries(RECEIPT_CATEGORIES.map((c) => [c.id, c.name])),
     receipts: list.map((r) => ({
       id: r.id, date: r.date, time: r.time, store: r.store, orgNr: r.orgNr, total: r.total, currency: r.currency || 'NOK', vat: r.vat,
       payment: r.payment, cardLast4: r.cardLast4, category: r.category, tags: r.tags || [], summary: r.summary, note: r.note,
+      forWhom: forWhomName(r, people) || null, work: !!r.work, savedBy: r.createdByName || null,
       items: r.items || [], split: splitByCategory(r),
       claimUntil: claimDeadline(r)?.until || null, warrantyUntil: warrantyUntil(r), returnUntil: returnUntil(r),
       photos: (r.photos || []).map((p) => ({ path: p, file: links[p] || null })),
@@ -234,6 +246,10 @@ export const ZIP_README = `Kvitteringer fra Hus-appen
 kvitteringer.csv  – én rad per vare (semikolon, desimalkomma). Kolonnen «Bilde» viser hvilken fil i mappa bilder/ som hører til.
 kvitteringer.json – alle felt, inkludert summer per kategori («split») og frister.
 bilder/           – bildene av kvitteringene. Lange kvitteringer kan ha flere deler (-del1, -del2 …).
+
+Kolonnen «Gjelder» viser hvem kjøpet var til (eller Felles). «Jobb/refunderes» = ja betyr at kvitteringen også
+går i en reiseregning eller refunderes av jobben, og skal ikke telles med i det private regnskapet.
+«Lagret av» er hvem som tok bildet.
 
 Beløp er i kroner inkludert mva. Reklamasjonsfrist er regnet ut fra kjøpsdato: 2 år, eller 5 år for ting med lang levetid.
 `;

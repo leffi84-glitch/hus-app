@@ -72,6 +72,7 @@ Web-app (PWA) uten byggesteg: rene HTML/CSS/JS-moduler. Åpne `index.html` via e
 - Edge Function `supabase/functions/les-kvittering` leser butikk, dato, beløp, mva, betaling (inkl. siste 4 kortsifre),
   varelinjer med kategori og levetid, garanti og bytterett. Alt kan rettes i appen.
 - Reklamasjonsfrist regnes ut: 2 år, eller 5 år for ting med lang levetid. Søk i butikk, varer, tagger og beløp; filter på år og kategori.
+- Egne felt: «Gjelder» (et medlem i husstanden eller Felles, navn fra Innstillinger), «Jobb / refunderes» (skal ikke med i privatregnskapet) og «Lagret av» (settes automatisk). Alle tre er med i CSV og JSON.
 - Eksport: ZIP med `kvitteringer.csv` (én rad per vare, semikolon/desimalkomma for Excel), `kvitteringer.json`, `LES-MEG.txt` og bildene i `bilder/`.
   Kolonnen «Bilde» peker på fila i ZIP-en, så AI-verktøy slipper å hente noe fra nettet. CSV og JSON kan også lastes ned alene.
   Utvalg: år, måned, kategori og søk, eller «Velg enkeltkvitteringer» for å krysse av akkurat de som skal med. Logikk i `js/receipts.js`.

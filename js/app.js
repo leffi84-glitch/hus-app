@@ -10,8 +10,9 @@ import {
 import { extractData, convert } from './import-kostholdsplan.js';
 import { setupCalendar } from './calendar-view.js';
 import { setupHouse } from './house-view.js';
+import { setupReceipts } from './receipts-view.js';
 
-const COLS = ['recipes', 'weeks', 'shopping', 'settings', 'templates', 'fridge', 'calendar'];
+const COLS = ['recipes', 'weeks', 'shopping', 'settings', 'templates', 'fridge', 'calendar', 'receipts'];
 const HH_KEY = 'husapp:_household';
 let db = null;   // LocalAdapter eller SyncAdapter
 let api = null;  // CloudApi når Supabase er satt opp
@@ -61,6 +62,10 @@ function me() {
 }
 const house = setupHouse({ me, esc, household, render: () => render() });
 const calendar = setupCalendar({ db: () => db, api: () => api, me, household, getWeek, esc, render: () => render(), toast: (m) => toast(m) });
+const receipts = setupReceipts({
+  db: () => db, api: () => api, me, hhId: () => cachedHousehold()?.id, esc, render: () => render(), toast: (m) => toast(m),
+  shrinkImage: (f, max) => shrinkImage(f, max), toBase64: (b) => toBase64(b), newId,
+});
 
 // ---------- oppstart ----------
 async function init() {
@@ -190,11 +195,14 @@ async function render() {
   // Hovedmenyen nederst. Handleliste og oppskrifter hører til Matplan.
   const section = FOOD_TABS.some((t) => t.id === state.tab) ? 'meny' : state.tab;
   document.querySelectorAll('nav a, .gear').forEach((a) => a.classList.toggle('active', a.dataset.tab === section));
-  const view = { hjem: viewHome, meny: viewMenu, liste: viewList, oppskrifter: viewRecipes, kjoleskap: viewFridge, kalender: calendar.view, innstillinger: viewSettings }[state.tab] || viewHome;
+  // Kvitteringer er bare for voksne.
+  document.querySelector('nav a[data-tab=kvitteringer]').hidden = me()?.role === 'child';
+  const view = { hjem: viewHome, meny: viewMenu, liste: viewList, oppskrifter: viewRecipes, kjoleskap: viewFridge, kalender: calendar.view, kvitteringer: receipts.view, innstillinger: viewSettings }[state.tab] || viewHome;
   const html = await view();
   $('#main').innerHTML = (section === 'meny' ? subNav() : '') + html;
   renderStatus();
   fillPhotos();
+  receipts.afterRender();
 }
 
 function renderStatus() {
@@ -677,6 +685,7 @@ async function onClick(e) {
   const t = e.target.closest('[data-act]');
   if (!t) return;
   if (await calendar.onClick(t)) return;
+  if (await receipts.onClick(t)) return;
   const act = t.dataset.act;
   if (act === 'signup') return doAuth(t.closest('form'), true);
   if (act === 'logout') {
@@ -730,6 +739,7 @@ async function onClick(e) {
 async function onChange(e) {
   const t = e.target;
   if (await calendar.onChange(t)) return;
+  if (await receipts.onChange(t)) return;
   if (t.dataset.day) {
     const week = await getWeek(t.dataset.week);
     const slots = { ...daySlots(week.days[t.dataset.day]) };
@@ -805,6 +815,7 @@ async function onSubmit(e) {
   e.preventDefault();
   const form = e.target;
   if (await calendar.onSubmit(form)) return;
+  if (await receipts.onSubmit(form)) return;
   if (form.id === 'login-form') return doAuth(form, false);
   if (form.id === 'join-form' || form.id === 'create-form') {
     const err = $('.auth-card .error');

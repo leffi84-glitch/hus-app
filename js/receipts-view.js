@@ -5,7 +5,7 @@ import {
   RECEIPT_CATEGORIES, PAYMENTS, categoryName, paymentName, fmtDate, fmtKr, claimDeadline, warrantyUntil, returnUntil,
   filterReceipts, receiptYears, searchText, applyReading, toCsv, toJson, photoFileName, makeZip, ZIP_README, MONTHS,
 } from './receipts.js';
-import { toGray, findReceipt, outputSize, warp, scaleCorners } from './crop.js';
+import { findReceipt, outputSize, warp, scaleCorners } from './crop.js';
 
 const COL = 'receipts';
 const MAX_PARTS = 4;   // lange kvitteringer kan tas i opptil fire deler
@@ -249,7 +249,7 @@ export function setupReceipts(ctx) {
       const ks = Math.min(1, FIND_MAX / Math.max(w, h));
       const sw = Math.round(w * ks), sh = Math.round(h * ks);
       const small = canvas(sw, sh); small.getContext('2d').drawImage(big, 0, 0, sw, sh);
-      const { corners, found } = findReceipt(toGray(small.getContext('2d').getImageData(0, 0, sw, sh).data, sw, sh), sw, sh);
+      const { corners, found } = findReceipt(small.getContext('2d').getImageData(0, 0, sw, sh).data, sw, sh);
       const blob = await new Promise((res) => big.toBlob(res, 'image/jpeg', 0.85));
       st.crop = { w, h, url: URL.createObjectURL(blob), found, corners: scaleCorners(corners, 1 / ks).map((c) => ({ x: Math.min(w, c.x), y: Math.min(h, c.y) })) };
       st.busy = '';

@@ -56,12 +56,13 @@ export function largestBright(gray, w, h, threshold) {
 
 // «Papirhet»: lyst og lite farget. Kvitteringspapir er nesten hvitt, mens bord, tekstil og tre
 // har farge (f.eks. beige lin) eller er mørke. Gir én verdi per piksel (0–255).
-export function paperness(rgba, w, h) {
+// k = hvor hardt farge straffes. Høy k skiller papir i skygge fra lys, beige duk; lav k passer for grå underlag.
+export function paperness(rgba, w, h, k = 1) {
   const out = new Uint8Array(w * h);
   for (let i = 0, j = 0; i < out.length; i++, j += 4) {
     const r = rgba[j], g = rgba[j + 1], b = rgba[j + 2];
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-    out[i] = Math.max(0, mn - (mx - mn));
+    out[i] = Math.max(0, Math.round(mn - k * (mx - mn)));
   }
   return out;
 }
@@ -69,9 +70,18 @@ export function paperness(rgba, w, h) {
 // Foreslå hjørner for kvitteringen ut fra et lite RGBA-bilde (ca. 400 px).
 // Prøver mange terskler: for hver finnes det største papirområdet, dets omsluttende form (konveks innhylling)
 // og den største firkanten inni den. Vi velger terskelen der området er mest firkantet, ikke lekker ut til
-// bildekantene, og der svaret er stabilt (nesten likt ved naboterskelen). Finner den ingenting, foreslås hele bildet.
+// bildekantene, og der svaret er stabilt (nesten likt ved naboterskelen). Dette gjøres for tre fargestraffer
+// (k = 1, 2, 3), og den beste av dem brukes. Finner den ingenting, foreslås hele bildet.
 export function findReceipt(rgba, w, h) {
-  const g = paperness(rgba, w, h);
+  let best = null;
+  for (const k of [1, 2, 3]) { const r = findK(rgba, w, h, k); if (r && (!best || r.score > best.score)) best = r; }
+  const area = best ? quadArea(best.corners) : 0;
+  if (!best || best.score < 0.05 || area < w * h * 0.04 || area > w * h * 0.97) return { corners: defaultCorners(w, h), found: false };
+  return { corners: best.corners, found: true };
+}
+// Beste forslag for én fargestraff k: { score, corners } eller null.
+function findK(rgba, w, h, k) {
+  const g = paperness(rgba, w, h, k);
   const t0 = otsu(g);
   const cand = [];
   for (let t = Math.max(10, t0 - 40); t < 245; t += 5) {
@@ -105,9 +115,7 @@ export function findReceipt(rgba, w, h) {
     const score = cand[i].score * Math.exp(-moved / (Math.max(w, h) * 0.03));
     if (!best || score > best.score) best = { score, corners: cand[i].corners };
   }
-  const area = best ? quadArea(best.corners) : 0;
-  if (!best || best.score < 0.05 || area < w * h * 0.04 || area > w * h * 0.97) return { corners: defaultCorners(w, h), found: false };
-  return { corners: best.corners, found: true };
+  return best;
 }
 
 // Konveks innhylling av et område gitt som [min x, maks x] per rad.

@@ -45,4 +45,16 @@ assert(lines[1].includes(';399;') && lines[1].includes('Bolig, verktøy og hage'
 assert(lines.at(-1).includes('Differanse') && lines.at(-1).includes(';98;'), 'differanse 520 - 422 = 98');
 assert(toCsv([{ id: 'q', store: 'A;B "C"', total: 1.5 }]).includes('"A;B ""C"""'), 'CSV-escaping');
 const j = JSON.parse(toJson([{ ...obs, photos: ['p1'] }], { p1: 'https://x' }));
-assert(j.receipts[0].photos[0].url === 'https://x' && j.receipts[0].claimUntil === '2031-11-02', 'JSON med lenke og frist');
+assert(j.receipts[0].photos[0].file === 'https://x' && j.receipts[0].claimUntil === '2031-11-02', 'JSON med lenke og frist');
+
+import { photoFileName, makeZip } from '../js/receipts.js';
+import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+assert(photoFileName({ id: 'baab77c2-0dc2', date: '2026-12-19', store: 'Obs Bygg Sandnes', photos: ['a'] }, 0) === 'bilder/2026-12-19_obs-bygg-sandnes_baab77c2.jpg', 'filnavn');
+assert(photoFileName({ id: 'x', store: 'Bøker & Blå', photos: ['a', 'b'] }, 1) === 'bilder/udatert_boker-bla_x-del2.jpg', 'filnavn uten dato, æøå, flere deler');
+const zip = makeZip([{ name: 'kvitteringer.csv', data: new TextEncoder().encode('a;b\r\n') }, { name: 'bilder/ø.jpg', data: new Uint8Array([1, 2, 3, 255]) }]);
+const zp = '/tmp/husapp-test.zip';
+writeFileSync(zp, zip);
+let ok = false;
+try { ok = execFileSync('python3', ['-I', '-c', 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); print(z.testzip() is None and z.namelist()==["kvitteringer.csv","bilder/ø.jpg"] and z.read("bilder/ø.jpg")==bytes([1,2,3,255]))', zp]).toString().trim() === 'True'; } catch {}
+assert(ok, 'ZIP kan åpnes, riktige navn og innhold (CRC ok)');

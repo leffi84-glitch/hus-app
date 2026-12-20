@@ -3,7 +3,7 @@
 // Bare voksne ser kvitteringene; det håndheves også i databasen (supabase/05-kvitteringer.sql).
 import {
   RECEIPT_CATEGORIES, PAYMENTS, categoryName, paymentName, fmtDate, fmtKr, claimDeadline, warrantyUntil, returnUntil,
-  filterReceipts, receiptYears, searchText, applyReading, toCsv, toJson,
+  filterReceipts, receiptYears, searchText, applyReading, toCsv, toJson, photoFileName, makeZip, ZIP_README,
 } from './receipts.js';
 
 const COL = 'receipts';
@@ -13,7 +13,7 @@ const IMG_MAX = 2000;  // px på lengste side: små skrifttyper må kunne leses 
 // ctx: { db(), api(), me(), hhId(), esc, render(), toast(msg), shrinkImage(file, max), toBase64(blob), newId() }
 export function setupReceipts(ctx) {
   const { esc } = ctx;
-  const st = { sel: null, q: '', year: '', cat: '', parts: [], busy: '', links: false };
+  const st = { sel: null, q: '', year: '', cat: '', parts: [], busy: '' };
   const isChild = () => ctx.me()?.role === 'child';
   const today = () => new Date().toISOString().slice(0, 10);
 
@@ -48,10 +48,11 @@ export function setupReceipts(ctx) {
         : `<p class="hint">${all.length ? 'Ingen kvitteringer passer.' : 'Ingen kvitteringer ennå. Ta bilde av den første!'}</p>`}
       ${all.length ? `<section class="card">
         <h3>Eksport til regnskap</h3>
-        <p class="muted small">Lager en fil med kvitteringene som vises over (år, kategori og søk). CSV har én rad per vare og kan åpnes i Excel
-          eller gis til Claude sammen med bankutskriften. JSON har alt.</p>
-        <label class="radio"><input type="checkbox" id="rc-links" ${st.links ? 'checked' : ''}> Ta med lenker til bildene (virker i 7 dager)</label>
-        <div class="two"><button data-act="rc-export" data-fmt="csv">Last ned CSV</button><button data-act="rc-export" data-fmt="json">Last ned JSON</button></div>
+        <p class="muted small">Gjelder kvitteringene som vises over (år, kategori og søk). ZIP-fila har CSV (én rad per vare, åpnes i Excel),
+          JSON og selve bildene. Gi hele ZIP-fila til Claude sammen med bankutskriften, så slipper den å hente noe fra nettet.</p>
+        <button class="primary wide" data-act="rc-export" data-fmt="zip" ${st.busy ? 'disabled' : ''}>Last ned ZIP (CSV + bilder)</button>
+        <div class="two"><button data-act="rc-export" data-fmt="csv">Bare CSV</button><button data-act="rc-export" data-fmt="json">Bare JSON</button></div>
+        <p class="small" role="status">${esc(st.exportBusy || '')}</p>
       </section>` : ''}`;
   }
 
@@ -166,14 +167,16 @@ export function setupReceipts(ctx) {
     await read(rec);
   }
 
+  // Bildet fra cachen på telefonen, ellers fra Supabase.
+  async function photoBlob(p) {
+    let blob = null;
+    try { blob = await (await caches.open('husapp-bilder')).match(new Request(`/_bilder/${p}`)).then((x) => x?.blob()); } catch {}
+    return blob || ctx.api().downloadImage(p);
+  }
+
   async function read(rec) {
     try {
-      const images = await Promise.all(rec.photos.map(async (p) => {
-        let blob = null;
-        try { blob = await (await caches.open('husapp-bilder')).match(new Request(`/_bilder/${p}`)).then((x) => x?.blob()); } catch {}
-        blob ||= await ctx.api().downloadImage(p);
-        return { media_type: 'image/jpeg', data: await ctx.toBase64(blob) };
-      }));
+      const images = await Promise.all(rec.photos.map(async (p) => ({ media_type: 'image/jpeg', data: await ctx.toBase64(await photoBlob(p)) })));
       const x = await ctx.api().readReceipt(images);
       const cur = (await ctx.db().get(COL, rec.id)) || rec;
       await ctx.db().put(COL, applyReading(cur, x));
@@ -209,19 +212,35 @@ export function setupReceipts(ctx) {
   }
 
   // ---------- eksport ----------
+  const setStatus = () => { const el = document.querySelector('[data-fmt=zip] ~ p[role=status]'); if (el) el.textContent = st.exportBusy || ''; };
   async function exportFile(fmt) {
     const all = await ctx.db().list(COL);
     const list = filterReceipts(all, { q: st.q, year: st.year, category: st.cat });
     if (!list.length) return ctx.toast('Ingen kvitteringer å eksportere');
-    let links = {};
-    if (st.links) {
-      try { links = await ctx.api().signImages(list.flatMap((r) => r.photos || [])); }
-      catch (e) { ctx.toast('Lenkene ble ikke med: ' + e.message); }
-    }
     const name = `kvitteringer-${st.year || 'alle'}${st.cat ? '-' + st.cat : ''}-${today()}.${fmt}`;
-    const text = fmt === 'csv' ? toCsv(list, links) : toJson(list, links);
-    const type = fmt === 'csv' ? 'text/csv' : 'application/json';
-    const file = new File([text], name, { type });
+    let file;
+    if (fmt === 'zip') {
+      // Bildene hentes ett og ett (fra cachen hvis mulig) og legges i mappa bilder/ i ZIP-en.
+      const names = {}, files = [];
+      const photos = list.flatMap((r) => (r.photos || []).map((p, i) => ({ p, name: photoFileName(r, i) })));
+      const missing = [];
+      for (const [k, x] of photos.entries()) {
+        st.exportBusy = `Henter bilde ${k + 1} av ${photos.length} …`; setStatus();
+        try { files.push({ name: x.name, data: new Uint8Array(await (await photoBlob(x.p)).arrayBuffer()) }); names[x.p] = x.name; }
+        catch { missing.push(x.name); }
+      }
+      const enc = new TextEncoder();
+      files.unshift(
+        { name: 'LES-MEG.txt', data: enc.encode(ZIP_README + (missing.length ? `\nDisse bildene kunne ikke hentes: ${missing.join(', ')}\n` : '')) },
+        { name: 'kvitteringer.csv', data: enc.encode(toCsv(list, names)) },
+        { name: 'kvitteringer.json', data: enc.encode(toJson(list, names)) },
+      );
+      file = new File([makeZip(files)], name, { type: 'application/zip' });
+      st.exportBusy = missing.length ? `${missing.length} bilder kunne ikke hentes (står i LES-MEG.txt).` : ''; setStatus();
+    } else {
+      const text = fmt === 'csv' ? toCsv(list) : toJson(list);
+      file = new File([text], name, { type: fmt === 'csv' ? 'text/csv' : 'application/json' });
+    }
     // På mobil: del-menyen (lagre i Filer, send på e-post …). På PC: vanlig nedlasting.
     if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
       try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
@@ -267,7 +286,6 @@ export function setupReceipts(ctx) {
     }
     if (t.id === 'rc-year') { st.year = t.value; ctx.render(); return true; }
     if (t.id === 'rc-cat') { st.cat = t.value; ctx.render(); return true; }
-    if (t.id === 'rc-links') { st.links = t.checked; return true; }
     if (t.id === 'rc-q') return true;
     return !!t.closest?.('#rc-form');
   }

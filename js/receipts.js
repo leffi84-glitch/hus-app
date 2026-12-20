@@ -91,14 +91,17 @@ export function searchText(r) {
     ...(r.tags || []), ...(r.items || []).map((i) => i.name), fmtDate(r.date), r.total != null ? String(r.total).replace('.', ',') : '']
     .filter(Boolean).join(' ').toLowerCase();
 }
-export function filterReceipts(list, { q = '', year = '', category = '' } = {}) {
+// month ('01'–'12') gjelder bare sammen med year.
+export function filterReceipts(list, { q = '', year = '', month = '', category = '' } = {}) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const prefix = year ? (month ? `${year}-${month}` : year) : '';
   return list
-    .filter((r) => !year || (r.date || '').startsWith(year))
+    .filter((r) => !prefix || (r.date || '').startsWith(prefix))
     .filter((r) => !category || r.category === category || (r.items || []).some((i) => i.category === category))
     .filter((r) => { const t = searchText(r); return words.every((w) => t.includes(w)); })
     .sort((a, b) => (b.date || '9999').localeCompare(a.date || '9999') || (b.createdAt || 0) - (a.createdAt || 0));
 }
+export const MONTHS = ['januar', 'februar', 'mars', 'april', 'mai', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'desember'];
 export const receiptYears = (list) => [...new Set(list.map((r) => (r.date || '').slice(0, 4)).filter(Boolean))].sort().reverse();
 
 // ---------- fra Claude ----------

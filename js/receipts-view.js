@@ -3,7 +3,7 @@
 // Bare voksne ser kvitteringene; det håndheves også i databasen (supabase/05-kvitteringer.sql).
 import {
   RECEIPT_CATEGORIES, PAYMENTS, categoryName, paymentName, fmtDate, fmtKr, claimDeadline, warrantyUntil, returnUntil,
-  filterReceipts, receiptYears, searchText, applyReading, toCsv, toJson, photoFileName, makeZip, ZIP_README,
+  filterReceipts, receiptYears, searchText, applyReading, toCsv, toJson, photoFileName, makeZip, ZIP_README, MONTHS,
 } from './receipts.js';
 
 const COL = 'receipts';
@@ -13,7 +13,8 @@ const IMG_MAX = 2000;  // px på lengste side: små skrifttyper må kunne leses 
 // ctx: { db(), api(), me(), hhId(), esc, render(), toast(msg), shrinkImage(file, max), toBase64(blob), newId() }
 export function setupReceipts(ctx) {
   const { esc } = ctx;
-  const st = { sel: null, q: '', year: '', cat: '', parts: [], busy: '' };
+  // pick: null = vanlig visning, Set = velger enkeltkvitteringer til eksport
+  const st = { sel: null, q: '', year: '', month: '', cat: '', parts: [], busy: '', pick: null };
   const isChild = () => ctx.me()?.role === 'child';
   const today = () => new Date().toISOString().slice(0, 10);
 
@@ -23,7 +24,8 @@ export function setupReceipts(ctx) {
     if (!ctx.api()) return '<p class="hint">Kvitteringer trenger innlogging (Supabase), fordi bildene lagres og leses på serveren.</p>';
     if (st.sel) return viewOne();
     const all = await ctx.db().list(COL);
-    const list = filterReceipts(all, { q: '', year: st.year, category: st.cat });
+    const list = filterReceipts(all, { q: '', year: st.year, month: st.month, category: st.cat });
+    const nPick = st.pick?.size || 0;
     const years = receiptYears(all);
     const n = st.parts.length;
     return `
@@ -40,6 +42,12 @@ export function setupReceipts(ctx) {
       <input type="search" id="rc-q" placeholder="Søk i butikk, varer, tagger, beløp …" value="${esc(st.q)}" autocomplete="off">
       <div class="two rc-filter">
         <select id="rc-year" aria-label="År"><option value="">Alle år</option>${years.map((y) => `<option ${y === st.year ? 'selected' : ''}>${y}</option>`).join('')}</select>
+        <select id="rc-month" aria-label="Måned" ${st.year ? '' : 'disabled'}><option value="">${st.year ? 'Hele året' : 'Velg år først'}</option>${MONTHS.map((m, i) => {
+          const v = String(i + 1).padStart(2, '0');
+          return `<option value="${v}" ${v === st.month ? 'selected' : ''}>${m.charAt(0).toUpperCase() + m.slice(1)}</option>`;
+        }).join('')}</select>
+      </div>
+      <div class="rc-filter">
         <select id="rc-cat" aria-label="Kategori"><option value="">Alle kategorier</option>${RECEIPT_CATEGORIES.map((c) =>
           `<option value="${c.id}" ${c.id === st.cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       </div>
@@ -48,9 +56,12 @@ export function setupReceipts(ctx) {
         : `<p class="hint">${all.length ? 'Ingen kvitteringer passer.' : 'Ingen kvitteringer ennå. Ta bilde av den første!'}</p>`}
       ${all.length ? `<section class="card">
         <h3>Eksport til regnskap</h3>
-        <p class="muted small">Gjelder kvitteringene som vises over (år, kategori og søk). ZIP-fila har CSV (én rad per vare, åpnes i Excel),
+        <p class="muted small">${st.pick ? (nPick ? (nPick === 1 ? 'Gjelder kvitteringen du har krysset av.' : `Gjelder de ${nPick} kvitteringene du har krysset av.`) : 'Trykk på kvitteringene du vil ha med.')
+          : 'Gjelder kvitteringene som vises over (år, måned, kategori og søk).'} ZIP-fila har CSV (én rad per vare, åpnes i Excel),
           JSON og selve bildene. Gi hele ZIP-fila til Claude sammen med bankutskriften, så slipper den å hente noe fra nettet.</p>
-        <button class="primary wide" data-act="rc-export" data-fmt="zip" ${st.busy ? 'disabled' : ''}>Last ned ZIP (CSV + bilder)</button>
+        ${st.pick ? `<div class="two"><button data-act="rc-pick-all">Velg alle som vises</button><button data-act="rc-pick-off">Avslutt valg</button></div>`
+          : '<button class="wide" data-act="rc-pick-on">Velg enkeltkvitteringer …</button>'}
+        <button class="primary wide" data-act="rc-export" data-fmt="zip" ${st.busy || (st.pick && !nPick) ? 'disabled' : ''}>Last ned ZIP (CSV + bilder)${st.pick ? ` – ${nPick} valgt` : ''}</button>
         <div class="two"><button data-act="rc-export" data-fmt="csv">Bare CSV</button><button data-act="rc-export" data-fmt="json">Bare JSON</button></div>
         <p class="small" role="status">${esc(st.exportBusy || '')}</p>
       </section>` : ''}`;
@@ -59,7 +70,9 @@ export function setupReceipts(ctx) {
   function row(r) {
     const claim = claimDeadline(r);
     const active = claim && claim.until >= today();
-    return `<li class="card rc-row" data-act="rc-open" data-id="${esc(r.id)}" data-text="${esc(searchText(r))}" data-total="${+r.total || 0}">
+    const picked = st.pick?.has(r.id);
+    return `<li class="card rc-row ${st.pick ? 'picking' : ''} ${picked ? 'picked' : ''}" data-act="${st.pick ? 'rc-pick' : 'rc-open'}" data-id="${esc(r.id)}" data-text="${esc(searchText(r))}" data-total="${+r.total || 0}">
+      ${st.pick ? `<span class="rc-check" aria-hidden="true">${picked ? '✓' : ''}</span>` : ''}
       ${r.photos?.[0] ? `<img data-photo="${esc(r.photos[0])}" alt="">` : '<span class="rc-noimg">🧾</span>'}
       <div class="rc-main">
         <b>${esc(r.store || (r.status === 'leser' ? 'Leser …' : 'Ukjent butikk'))}</b>
@@ -215,9 +228,11 @@ export function setupReceipts(ctx) {
   const setStatus = () => { const el = document.querySelector('[data-fmt=zip] ~ p[role=status]'); if (el) el.textContent = st.exportBusy || ''; };
   async function exportFile(fmt) {
     const all = await ctx.db().list(COL);
-    const list = filterReceipts(all, { q: st.q, year: st.year, category: st.cat });
+    const list = st.pick ? filterReceipts(all.filter((r) => st.pick.has(r.id)))
+      : filterReceipts(all, { q: st.q, year: st.year, month: st.month, category: st.cat });
     if (!list.length) return ctx.toast('Ingen kvitteringer å eksportere');
-    const name = `kvitteringer-${st.year || 'alle'}${st.cat ? '-' + st.cat : ''}-${today()}.${fmt}`;
+    const name = st.pick ? `kvitteringer-utvalg-${list.length}-${today()}.${fmt}`
+      : `kvitteringer-${st.year || 'alle'}${st.year && st.month ? '-' + st.month : ''}${st.cat ? '-' + st.cat : ''}-${today()}.${fmt}`;
     let file;
     if (fmt === 'zip') {
       // Bildene hentes ett og ett (fra cachen hvis mulig) og legges i mappa bilder/ i ZIP-en.
@@ -259,6 +274,10 @@ export function setupReceipts(ctx) {
     if (act === 'rc-back') { st.sel = null; st.busy = ''; ctx.render(); }
     if (act === 'rc-cancel') { st.parts = []; st.busy = ''; ctx.render(); }
     if (act === 'rc-save') await save();
+    if (act === 'rc-pick-on') { st.pick = new Set(); ctx.render(); }
+    if (act === 'rc-pick-off') { st.pick = null; ctx.render(); }
+    if (act === 'rc-pick') { st.pick.has(t.dataset.id) ? st.pick.delete(t.dataset.id) : st.pick.add(t.dataset.id); ctx.render(); }
+    if (act === 'rc-pick-all') { document.querySelectorAll('.rc-row:not([hidden])').forEach((li) => st.pick.add(li.dataset.id)); ctx.render(); }
     if (act === 'rc-zoom') t.classList.toggle('zoom');
     if (act === 'rc-export') await exportFile(t.dataset.fmt);
     if (act === 'rc-reread') {
@@ -284,7 +303,8 @@ export function setupReceipts(ctx) {
     if (t.id === 'rc-file' && t.files.length) {
       st.parts = [...st.parts, ...t.files].slice(0, MAX_PARTS); st.busy = ''; ctx.render(); return true;
     }
-    if (t.id === 'rc-year') { st.year = t.value; ctx.render(); return true; }
+    if (t.id === 'rc-year') { st.year = t.value; if (!t.value) st.month = ''; ctx.render(); return true; }
+    if (t.id === 'rc-month') { st.month = t.value; ctx.render(); return true; }
     if (t.id === 'rc-cat') { st.cat = t.value; ctx.render(); return true; }
     if (t.id === 'rc-q') return true;
     return !!t.closest?.('#rc-form');
